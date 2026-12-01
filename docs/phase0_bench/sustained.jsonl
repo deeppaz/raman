@@ -1,0 +1,2 @@
+{"size": "100M", "params_m": 97.5, "bs": 16, "ctx": 1024, "opt": "muon", "step_ms": 192.5, "tok_s": 85114, "first_step_s": 21.0, "alloc_mib": 8855, "reserved_mib": 9178, "smi_before": 2534, "smi_after": 11548, "finite": true}
+{"size": "150M", "params_m": 149.6, "bs": 8, "ctx": 1024, "opt": "muon", "step_ms": 165.8, "tok_s": 49403, "first_step_s": 22.3, "alloc_mib": 6764, "reserved_mib": 7170, "smi_before": 1908, "smi_after": 10169, "finite": true}

@@ -1,0 +1,2 @@
+{"size": "100M", "params_m": 97.5, "bs": 8, "ctx": 1024, "opt": "adamw", "step_ms": 83.9, "tok_s": 97683, "first_step_s": 20.7, "alloc_mib": 5299, "reserved_mib": 5812, "smi_before": 1986, "smi_after": 8204, "finite": true}
+{"size": "150M", "params_m": 149.6, "bs": 8, "ctx": 1024, "opt": "adamw", "step_ms": 132.1, "tok_s": 62021, "first_step_s": 22.0, "alloc_mib": 7283, "reserved_mib": 7736, "smi_before": 1961, "smi_after": 10330, "finite": true}

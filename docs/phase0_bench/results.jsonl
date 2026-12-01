@@ -1,0 +1,30 @@
+{"size": "50M", "loss_first": 10.702, "loss_last": 0.0161, "cached_eq_uncached": 1.0, "cached_eq_memorized": 1.0}
+{"size": "50M", "params_m": 52.4, "bs": 8, "ctx": 1024, "opt": "muon", "step_ms": 75.3, "tok_s": 108861, "first_step_s": 22.6, "alloc_mib": 3689, "reserved_mib": 3778, "smi_before": 3214, "smi_after": 7233, "finite": true}
+{"size": "50M", "params_m": 52.4, "bs": 16, "ctx": 1024, "opt": "muon", "step_ms": 127.1, "tok_s": 128856, "first_step_s": 23.3, "alloc_mib": 6779, "reserved_mib": 7128, "smi_before": 3158, "smi_after": 10484, "finite": true}
+{"size": "50M", "params_m": 52.4, "bs": 32, "ctx": 1024, "opt": "muon", "oom": true}
+{"size": "50M", "params_m": 52.4, "bs": 64, "ctx": 1024, "opt": "muon", "oom": true}
+{"size": "50M", "params_m": 52.4, "bs": 16, "ctx": 1024, "opt": "adamw", "step_ms": 101.2, "tok_s": 161918, "first_step_s": 22.4, "alloc_mib": 6942, "reserved_mib": 7142, "smi_before": 2379, "smi_after": 9924, "finite": true}
+{"size": "50M", "bs": 64, "prompt": 512, "new": 256, "prefill_s": 0.095, "decode_s": 1.33, "decode_tok_s": 12231, "total_out_tok_s": 11465, "attempts_s": 44.8, "alloc_mib": 1959, "reserved_mib": 3148, "smi_before": 2377, "smi_after": 6133}
+{"size": "50M", "bs": 128, "prompt": 512, "new": 256, "prefill_s": 0.192, "decode_s": 1.8, "decode_tok_s": 18151, "total_out_tok_s": 16466, "attempts_s": 64.3, "alloc_mib": 3816, "reserved_mib": 6148, "smi_before": 2440, "smi_after": 9170}
+{"size": "50M", "bs": 256, "prompt": 512, "new": 256, "prefill_s": 0.407, "decode_s": 3.07, "decode_tok_s": 21277, "total_out_tok_s": 18860, "attempts_s": 73.7, "alloc_mib": 7528, "reserved_mib": 12060, "smi_before": 2676, "smi_after": 15130}
+{"size": "50M", "bs": 512, "prompt": 512, "new": 256, "oom": true}
+{"size": "100M", "loss_first": 15.378, "loss_last": 0.0049, "cached_eq_uncached": 1.0, "cached_eq_memorized": 1.0}
+{"size": "100M", "params_m": 97.5, "bs": 8, "ctx": 1024, "opt": "muon", "step_ms": 110.6, "tok_s": 74051, "first_step_s": 21.4, "alloc_mib": 4967, "reserved_mib": 5400, "smi_before": 2272, "smi_after": 7959, "finite": true}
+{"size": "100M", "params_m": 97.5, "bs": 16, "ctx": 1024, "opt": "muon", "step_ms": 189.1, "tok_s": 86631, "first_step_s": 21.0, "alloc_mib": 8855, "reserved_mib": 9178, "smi_before": 2055, "smi_after": 11580, "finite": true}
+{"size": "100M", "params_m": 97.5, "bs": 32, "ctx": 1024, "opt": "muon", "oom": true}
+{"size": "100M", "params_m": 97.5, "bs": 64, "ctx": 1024, "opt": "muon", "oom": true}
+{"size": "100M", "params_m": 97.5, "bs": 16, "ctx": 1024, "opt": "adamw", "step_ms": 166.4, "tok_s": 98484, "first_step_s": 21.1, "alloc_mib": 9179, "reserved_mib": 9506, "smi_before": 2230, "smi_after": 12346, "finite": true}
+{"size": "100M", "bs": 64, "prompt": 512, "new": 256, "prefill_s": 0.141, "decode_s": 1.32, "decode_tok_s": 12367, "total_out_tok_s": 11219, "attempts_s": 43.8, "alloc_mib": 2692, "reserved_mib": 4396, "smi_before": 2403, "smi_after": 7157}
+{"size": "100M", "bs": 128, "prompt": 512, "new": 256, "prefill_s": 0.324, "decode_s": 2.14, "decode_tok_s": 15267, "total_out_tok_s": 13308, "attempts_s": 52.0, "alloc_mib": 5188, "reserved_mib": 8356, "smi_before": 2737, "smi_after": 11510}
+{"size": "100M", "bs": 256, "prompt": 512, "new": 256, "prefill_s": 0.591, "decode_s": 3.65, "decode_tok_s": 17905, "total_out_tok_s": 15470, "attempts_s": 60.4, "alloc_mib": 10181, "reserved_mib": 11322, "smi_before": 2460, "smi_after": 14052}
+{"size": "100M", "bs": 512, "prompt": 512, "new": 256, "oom": true}
+{"size": "150M", "loss_first": 17.948, "loss_last": 0.0019, "cached_eq_uncached": 1.0, "cached_eq_memorized": 1.0}
+{"size": "150M", "params_m": 149.6, "bs": 8, "ctx": 1024, "opt": "muon", "step_ms": 164.3, "tok_s": 49859, "first_step_s": 23.0, "alloc_mib": 6764, "reserved_mib": 7170, "smi_before": 2371, "smi_after": 10174, "finite": true}
+{"size": "150M", "params_m": 149.6, "bs": 16, "ctx": 1024, "opt": "muon", "step_ms": 303.8, "tok_s": 53935, "first_step_s": 22.8, "alloc_mib": 11987, "reserved_mib": 12392, "smi_before": 2508, "smi_after": 14946, "finite": true}
+{"size": "150M", "params_m": 149.6, "bs": 32, "ctx": 1024, "opt": "muon", "oom": true}
+{"size": "150M", "params_m": 149.6, "bs": 64, "ctx": 1024, "opt": "muon", "oom": true}
+{"size": "150M", "params_m": 149.6, "bs": 16, "ctx": 1024, "opt": "adamw", "oom": true}
+{"size": "150M", "bs": 64, "prompt": 512, "new": 256, "prefill_s": 0.227, "decode_s": 1.75, "decode_tok_s": 9348, "total_out_tok_s": 8305, "attempts_s": 32.4, "alloc_mib": 3535, "reserved_mib": 5836, "smi_before": 2182, "smi_after": 8357}
+{"size": "150M", "bs": 128, "prompt": 512, "new": 256, "prefill_s": 0.454, "decode_s": 2.88, "decode_tok_s": 11330, "total_out_tok_s": 9827, "attempts_s": 38.4, "alloc_mib": 6783, "reserved_mib": 10986, "smi_before": 2178, "smi_after": 13506}
+{"size": "150M", "bs": 256, "prompt": 512, "new": 256, "oom": true}
+{"size": "150M", "bs": 512, "prompt": 512, "new": 256, "oom": true}

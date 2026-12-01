@@ -1,0 +1,61 @@
+# Runs, checkpoints, weights
+runs/
+checkpoints/
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+*.gguf
+*.bin
+*.onnx
+
+# Datasets and corpus
+data/
+datasets/
+corpus/
+base/corpus/
+base/data/
+*.parquet
+*.arrow
+*.npy
+*.npz
+*.memmap
+
+# Docker build artifacts
+*.tar
+*.tar.gz
+*.tgz
+*.img
+docker-build/
+
+# Caches
+__pycache__/
+*.py[cod]
+.cache/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.venv/
+venv/
+wandb/
+
+# Secrets and credentials
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa*
+credentials*
+secrets*
+.netrc
+.npmrc
+.pypirc
+.claude/settings.local.json
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
