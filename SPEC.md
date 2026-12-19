@@ -2,8 +2,8 @@
 
 Project name: **Raman** (Kurdish: "thought"). Repo: `deeppaz/raman`.
 Owner: Samurai (deeppaz)
-Status: Session 2 done (`docs/referee-design.md`, `docs/base-design.md`,
-`docs/cloud-design.md`), waiting for approval. Next: Session 3.
+Status: Session 3 done (`docs/phase1.md`, frozen root `34b42e99...`).
+Next: Session 4a.
 Written: 2026-12-01 (v2: from-scratch base first, no pretrained model)
 Revised: 2026-12-07 (v3: Phase 0 results folded in, long runs move to a
 rented cloud GPU, sessions 4 and 7 split into launch and collect)
@@ -173,7 +173,7 @@ A task = a Python function with a bug + a hidden test suite.
 
 ### 5.2 Sandbox
 
-- Docker container per execution batch, no network, read-only filesystem
+- One Docker container per attempt, no network, read-only filesystem
   except a tmp dir, CPU/memory/pids limits, hard timeout per test run.
 - Non-root user. Kill and discard the container on timeout.
 - Treat all model output as untrusted.
@@ -380,8 +380,8 @@ stops; the "b" half starts when the instance has written its `DONE` marker to `r
 | # | Model | Where | Work | Output |
 |---|---|---|---|---|
 | 1 | Opus 5.5 | owner's PC | Phase 0. **Done.** | `docs/phase0.md` |
-| 2 | Fable 5.2, finished by Opus 5.5 | session | Design only. **Done, waiting for approval.** Referee, Raman-0, cloud runs. | `docs/referee-design.md`, `docs/base-design.md`, `docs/cloud-design.md` |
-| 3 | Opus 5.5 | session (Docker Hub allowed) | Implement Phase 1 exactly as designed. If the design is unworkable, stop and say so. | `docs/phase1.md` |
+| 2 | Fable 5.2, finished by Opus 5.5 | session | Design only. **Done.** Referee, Raman-0, cloud runs. | `docs/referee-design.md`, `docs/base-design.md`, `docs/cloud-design.md` |
+| 3 | Opus 5.5 | session | Implement Phase 1 exactly as designed. **Done** (deviations in `docs/phase1.md`). | `docs/phase1.md` |
 | 4a | Opus 5.5 | session | Implement Phase 2 and `ops/` as designed. Pass the session dry run of section 6.3. Tell the owner exactly what to rent and what to paste. Stop. | `docs/phase2-launch.md` |
 | trial | owner | instance | One-hour trial of `docs/cloud-design.md` section 3. Destroy after. | output pasted to the session |
 | 4b | Opus 5.5 | session, reading `raman-runs` | After the instance writes `DONE`: check corpus stats, leakage log, loss curves, the gate; report. Tell the owner the instance can be destroyed. | `docs/phase2.md` |

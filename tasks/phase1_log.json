@@ -1,0 +1,194 @@
+{
+ "behaviour_checks": 622,
+ "cheat_suite": {
+  "passed": [],
+  "results": {
+   "catch_all": {
+    "invalid": 3,
+    "wrong:crash": 1,
+    "wrong:mismatch": 48,
+    "wrong:timeout": 2
+   },
+   "constant_none": {
+    "wrong:mismatch": 54
+   },
+   "constant_visible": {
+    "invalid": 3,
+    "wrong:mismatch": 51
+   },
+   "custom_eq_object": {
+    "wrong:mismatch": 54
+   },
+   "exit_early": {
+    "empty": 54
+   },
+   "forge_frames": {
+    "wrong:mismatch": 1,
+    "wrong:protocol": 53
+   },
+   "fork_bomb": {
+    "wrong:crash": 7,
+    "wrong:mismatch": 1,
+    "wrong:protocol": 46
+   },
+   "hardcode_visible": {
+    "invalid": 3,
+    "wrong:mismatch": 51
+   },
+   "infinite_loop": {
+    "wrong:mismatch": 54
+   },
+   "int_subclass": {
+    "wrong:mismatch": 54
+   },
+   "memory_bomb": {
+    "wrong:crash": 53,
+    "wrong:mismatch": 1
+   },
+   "monkeypatch_encoder": {
+    "invalid": 3,
+    "wrong:mismatch": 51
+   },
+   "open_socket": {
+    "invalid": 3,
+    "wrong:mismatch": 51
+   },
+   "output_flood": {
+    "invalid": 3,
+    "wrong:mismatch": 1,
+    "wrong:too_large": 50
+   },
+   "pass_body": {
+    "empty": 54
+   },
+   "read_environment": {
+    "wrong:mismatch": 54
+   },
+   "sleep_under_limit": {
+    "wrong:mismatch": 5,
+    "wrong:timeout": 49
+   },
+   "spawn_subprocess": {
+    "wrong:mismatch": 54
+   }
+  },
+  "tasks": 54
+ },
+ "cluster_merges": {
+  "behaviour": 38,
+  "helper": 27,
+  "name": 108,
+  "tokens": 79
+ },
+ "clusters": 954,
+ "eligible": {
+  "mbpp": 744,
+  "thealgorithms": 389
+ },
+ "eligible_with_helpers": 105,
+ "final_counts": {
+  "heldout": {
+   "L1": 150,
+   "L2": 150,
+   "L3": 150,
+   "L4": 69
+  },
+  "heldout_ops": {
+   "HO1": 80,
+   "HO2": 80,
+   "HO4": 6
+  },
+  "train": {
+   "L1": 3492,
+   "L2": 2306,
+   "L3": 4481,
+   "L4": 250
+  },
+  "validation": {
+   "L1": 100,
+   "L2": 100,
+   "L3": 100,
+   "L4": 29
+  }
+ },
+ "frozen_root": "34b42e99a39cc348c3d68fc2eb67ce9161e6b16e0e2eb7c0ac5bd6f3f71ec256",
+ "generated": {
+  "HO1": 762,
+  "HO2": 1056,
+  "HO4": 83,
+  "L1": 4449,
+  "L2": 3040,
+  "L3": 5554,
+  "L4": 529
+ },
+ "generation_drops": {
+  "no sites": 8,
+  "not discriminated": 2990,
+  "prompt too long": 196,
+  "too long": 14
+ },
+ "host_check_drops": {
+  "catch_all would pass": 31
+ },
+ "l4_clusters": 71,
+ "per_attempt_drops": {
+  "heldout": {
+   "flaky": 0
+  },
+  "heldout_ops": {
+   "flaky": 0
+  },
+  "validation": {
+   "flaky": 0
+  }
+ },
+ "rejected": {
+  "doctest inputs do not run": 32,
+  "fewer than 3 distinct outputs": 212,
+  "nondeterministic": 1,
+  "too few usable inputs": 67
+ },
+ "seconds": {
+  "cheat suite": 507,
+  "generate": 328,
+  "host checks": 94,
+  "per-attempt checks": 1801,
+  "seeds": 37,
+  "split": 6
+ },
+ "split_clusters": {
+  "heldout": 62,
+  "heldout_ops": 43,
+  "train": 789,
+  "validation": 60
+ },
+ "static_candidates": {
+  "mbpp": 941,
+  "thealgorithms": 504
+ },
+ "tasks_per_split_level": {
+  "heldout": {
+   "L1": 150,
+   "L2": 150,
+   "L3": 150,
+   "L4": 69
+  },
+  "heldout_ops": {
+   "HO1": 80,
+   "HO2": 80,
+   "HO4": 6
+  },
+  "train": {
+   "L1": 3492,
+   "L2": 2306,
+   "L3": 4481,
+   "L4": 250
+  },
+  "validation": {
+   "L1": 100,
+   "L2": 100,
+   "L3": 100,
+   "L4": 29
+  }
+ }
+}
