@@ -86,16 +86,17 @@ fails in the VM, try the next provider (TensorDock, Hyperstack) the same way.
 The owner pastes one block over SSH:
 
 ```
-export GH_TOKEN=<token> RUN=<stage>
-git clone --depth 1 https://x-access-token:$GH_TOKEN@github.com/deeppaz/raman
-cd raman && ./ops/run.sh "$RUN"
+export GH_TOKEN=<token>
+git -c credential.helper='!f(){ echo username=x-access-token; echo "password=$GH_TOKEN"; }; f' \
+    clone --depth 1 https://github.com/deeppaz/raman && cd raman && ./ops/run.sh <stage>
 ```
 
 `ops/run.sh` does, in order:
 
 1. **Preflight:** GPU visible, Docker runs a network-less container, free
    disk ≥ 150 GB, `nproc` ≥ 16. Build the sandbox image from its pinned
-   digest. Run referee validation (referee design section 7). Any failure
+   digest (pinned on first pull, recorded in `raman-runs`; Docker Hub is not
+   reachable from the Claude session). Run referee validation (referee design section 7). Any failure
    writes `FAILED` with the reason and stops.
 2. **Write `RUN.json`** next to the logs: stage, config, git commit, seeds,
    start time, host GPU/CPU/RAM.

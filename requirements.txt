@@ -1,0 +1,4 @@
+torch==2.15.0
+numpy==2.5.3
+tokenizers==0.23.3
+datasketch==2.0.0

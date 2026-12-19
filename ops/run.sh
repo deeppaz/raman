@@ -1,0 +1,121 @@
+#!/usr/bin/env bash
+# Run one Raman stage on a rented VM. The owner pastes (docs/phase2-launch.md):
+#
+#   export GH_TOKEN=<run token>
+#   git -c credential.helper='!f(){ echo username=x-access-token; echo "password=$GH_TOKEN"; }; f' \
+#       clone --depth 1 https://github.com/deeppaz/raman && cd raman && ./ops/run.sh base
+#
+# Stages: trial | corpus | pretrain | teach-l1 | gate | base (= corpus, pretrain, teach-l1, gate)
+# Add --resume to continue a stage from its last checkpoint.
+#
+# The token lives only in this shell's environment (git reads it through the
+# helper above); it is never written to disk, logs or the results repo.
+set -euo pipefail
+
+STAGE="${1:?stage}"; shift || true
+RESUME=""; [[ "${1:-}" == "--resume" ]] && RESUME="--resume"
+HERE="$(cd "$(dirname "$0")/.." && pwd)"
+export RAMAN_DATA="${RAMAN_DATA:-$HOME/raman-data}"
+RUN_ID="${RUN_ID:-$(date -u +%Y%m%d-%H%M)-$STAGE}"
+RUNS="$RAMAN_DATA/runs/$RUN_ID"
+RESULTS="$HOME/raman-runs"
+export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=credential.helper \
+       GIT_CONFIG_VALUE_0='!f(){ echo username=x-access-token; echo "password=$GH_TOKEN"; }; f'
+mkdir -p "$RUNS"
+LOG="$RUNS/run.log"
+
+say()  { echo "[$(date -u +%H:%M:%S)] $*" | tee -a "$LOG"; }
+fail() { say "FAILED: $*"; echo "$*" > "$RUNS/FAILED"; "$HERE/ops/sync.sh" "$RUNS" "$RESULTS" final || true; exit 1; }
+
+# ---------------------------------------------------------------- internal: the detached stage
+if [[ "$STAGE" == _run ]]; then
+  STAGE="$RUN_STAGE"; cd "$HERE"
+  ( while sleep 1800; do "$HERE/ops/sync.sh" "$RUNS" "$RESULTS" || true; done ) &
+  SYNC=$!
+  PT="$RAMAN_DATA/runs/pretrain"; mkdir -p "$PT"; ln -sfn "$PT" "$RUNS/pretrain"
+  run_corpus()   { python3 -m base.corpus all >>"$LOG" 2>&1 && python3 -m base.data tokenizer >>"$LOG" 2>&1 \
+                   && python3 -m base.data shards >>"$LOG" 2>&1 \
+                   && cp "$RAMAN_DATA/corpus/report.json" "$RAMAN_DATA/tokens/stats.json" "$RUNS/"; }
+  run_pretrain() { python3 -m base.pretrain --run "$PT" $RESUME >>"$LOG" 2>&1; }
+  run_teach()    { python3 -m base.teach --run "$PT" --init "$PT/raman0_pretrained.pt" >>"$LOG" 2>&1; }
+  run_gate()     { python3 -m base.gate --ckpt "$PT/raman0_l1.pt" --split validation >>"$LOG" 2>&1; }
+  case "$STAGE" in
+    corpus)   run_corpus ;;
+    pretrain) run_pretrain ;;
+    teach-l1) run_teach ;;
+    gate)     run_gate ;;
+    base)     { [[ -f "$RAMAN_DATA/tokens/train.bin" ]] || run_corpus; } && run_pretrain && run_teach && run_gate ;;
+  esac && status=DONE || status=FAILED
+  kill $SYNC 2>/dev/null || true
+  date -u +%FT%TZ > "$RUNS/$status"
+  "$HERE/ops/sync.sh" "$RUNS" "$RESULTS" final || true
+  say "$status"
+  exit 0
+fi
+
+# ---------------------------------------------------------------- preflight
+case "$STAGE" in trial|corpus|pretrain|teach-l1|gate|base) ;; *) echo "unknown stage $STAGE"; exit 2;; esac
+[[ -n "${GH_TOKEN:-}" ]] || { echo "GH_TOKEN is not set"; exit 2; }
+say "stage=$STAGE run=$RUN_ID"
+command -v tmux >/dev/null || sudo apt-get install -y -q tmux >>"$LOG" 2>&1 || fail "tmux missing"
+nvidia-smi --query-gpu=name,memory.total --format=csv,noheader >>"$LOG" 2>&1 || fail "no GPU"
+docker info >/dev/null 2>&1 || fail "Docker not running"
+NPROC=$(nproc); FREE_GB=$(df -BG --output=avail "$HOME" | tail -1 | tr -dc 0-9)
+say "cpus=$NPROC free_disk=${FREE_GB}G"
+if [[ "$STAGE" != trial ]]; then
+  (( NPROC >= 16 )) || fail "need >= 16 vCPU, have $NPROC"
+  (( FREE_GB >= 150 )) || fail "need >= 150 GB free disk, have ${FREE_GB}G"
+fi
+
+# results repo (private, written only through the run token)
+[[ -d "$RESULTS/.git" ]] || git clone -q --depth 1 https://github.com/deeppaz/raman-runs "$RESULTS" \
+  || fail "cannot clone deeppaz/raman-runs (does it exist, does the token allow it?)"
+
+# python packages
+python3 -m pip install -q -r "$HERE/requirements.txt" >>"$LOG" 2>&1 || fail "pip install"
+python3 -c "import torch; assert torch.cuda.is_available()" || fail "torch sees no GPU"
+
+# sandbox image: base pinned by digest, trust on first use, recorded in raman-runs
+PIN="$RESULTS/sandbox_base_digest.txt"
+if [[ -f "$PIN" ]]; then BASE="python@$(cat "$PIN")"; docker pull -q "$BASE" >>"$LOG" 2>&1 || fail "pull $BASE"
+else docker pull -q python:3.13-slim >>"$LOG" 2>&1 || fail "pull python:3.13-slim"
+     docker image inspect python:3.13-slim -f '{{index .RepoDigests 0}}' | cut -d@ -f2 > "$PIN"
+     BASE="python@$(cat "$PIN")"; fi
+sed "s|^FROM python:3.13-slim\$|FROM $BASE|" "$HERE/sandbox/Dockerfile" > "$RUNS/Dockerfile"
+docker build -q -t raman-sandbox:local -f "$RUNS/Dockerfile" "$HERE/sandbox" >>"$LOG" 2>&1 || fail "sandbox build"
+docker run --rm --network none raman-sandbox:local python -c "print('sandbox ok')" >>"$LOG" 2>&1 || fail "sandbox run"
+
+# host facts and run record
+python3 - "$RUNS/RUN.json" "$STAGE" "$RUN_ID" "$BASE" "$RESUME" <<'PY'
+import json, os, subprocess, sys, time
+out, stage, run_id, base, resume = sys.argv[1:6]
+sh = lambda c: subprocess.run(c, shell=True, capture_output=True, text=True).stdout.strip()
+json.dump({"stage": stage, "run_id": run_id, "resume": bool(resume), "start": time.strftime("%FT%TZ", time.gmtime()),
+           "commit": sh("git rev-parse HEAD"), "gpu": sh("nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv,noheader"),
+           "cpus": os.cpu_count(), "ram": sh("free -g | awk '/Mem/{print $2\"G\"}'"), "disk_free": sh("df -h ~ | tail -1"),
+           "python": sys.version.split()[0], "torch": sh("python3 -c 'import torch;print(torch.__version__, torch.version.cuda)'"),
+           "sandbox_base": base}, open(out, "w"), indent=1)
+PY
+
+if [[ "$STAGE" == trial ]]; then
+  say "trial: referee check on 40 frozen tasks"
+  python3 - >>"$LOG" 2>&1 <<'PY' || fail "referee trial"
+import glob, json, time
+from referee.verdict import judge_many
+ts = [json.load(open(p)) for p in sorted(glob.glob("tasks/frozen/validation/*.json"))[:40]]
+t = time.time(); v = judge_many([(x, x["canonical"]) for x in ts])
+assert all(r["verdict"] == "pass" for r in v), v
+print(f"referee ok: 40 canonical fixes pass, {time.time()-t:.1f}s")
+PY
+  python3 -c "import torch;x=torch.randn(4096,4096,device='cuda',dtype=torch.bfloat16);import time;torch.cuda.synchronize();t=time.time();[x@x for _ in range(50)];torch.cuda.synchronize();print(f'matmul {50*2*4096**3/(time.time()-t)/1e12:.0f} TFLOPS')" >>"$LOG" 2>&1
+  date -u +%FT%TZ > "$RUNS/DONE"; "$HERE/ops/sync.sh" "$RUNS" "$RESULTS" final || true
+  tail -5 "$LOG"; say "trial done; results pushed to raman-runs/$RUN_ID. Destroy the instance now."
+  exit 0
+fi
+
+say "referee validation (hashes, 3 reruns, cheat suite)"
+python3 -m referee.run_validation > "$RUNS/referee_validation.json" 2>>"$LOG" || fail "referee validation"
+
+tmux new-session -d -s raman "RUN_STAGE=$STAGE RUN_ID=$RUN_ID RESUME=$RESUME $HERE/ops/run.sh _run"
+say "started in tmux session 'raman'. You can close SSH now."
+echo "  watch:  tail -f $LOG        attach: tmux attach -t raman"
