@@ -2,11 +2,13 @@
 
 Project name: **Raman** (Kurdish: "thought"). Repo: `deeppaz/raman`.
 Owner: Samurai (deeppaz)
-Status: Session 1 done (Phase 0, `docs/phase0.md`), waiting for approval.
-Next: Session 2.
+Status: Session 2 done (`docs/referee-design.md`, `docs/base-design.md`,
+`docs/cloud-design.md`), waiting for approval. Next: Session 3.
 Written: 2026-12-01 (v2: from-scratch base first, no pretrained model)
 Revised: 2026-12-07 (v3: Phase 0 results folded in, long runs move to a
 rented cloud GPU, sessions 4 and 7 split into launch and collect)
+Revised: 2026-12-19 (v3.1: the owner's PC leaves the plan; short work runs
+in a Claude cloud session, long runs on a rented VM driven by one command)
 
 ## 1. What we are testing
 
@@ -54,40 +56,49 @@ pairs and its own referee-verified attempts.
 
 ## 3. Environment
 
-### 3.1 Local machine (short work)
+### 3.1 Claude cloud session (short work)
 
-Measured in Session 1; details in `docs/phase0.md`.
+The owner's PC is not used for any step. Session 1 measured it, and those
+numbers (`docs/phase0.md`) still size the model and the rented GPU.
 
-- GPU: RTX 5070 Ti, 16 GB VRAM, of which 13.5 to 14.4 GB is free (the
-  Windows desktop holds the rest). CPU: Ryzen 9800X3D. RAM: 31.2 GB.
-- Windows 11 with WSL2 and Docker Desktop (Linux engine, GPU passthrough
-  verified). Nothing is installed on the host.
-- Used for: design sessions, Phase 1 (tasks, sandbox, referee), corpus
-  preparation, tokenizer training, smoke tests, and any run short enough to
-  finish in about an hour.
+- A Claude Code cloud session: 2 CPU cores, no GPU, about 30 GB free disk,
+  Docker available once `dockerd` is started.
+- Image pulls need `registry-1.docker.io`, `auth.docker.io` and
+  `production.cloudflare.docker.com` allowed in the owner's network
+  settings. SSH and non-443 ports are blocked, so **the session cannot reach
+  the rented instance**.
+- Used for: design and review sessions, Phase 1 (tasks, sandbox, referee),
+  all code, CPU dry runs on tiny configs, and the loop smoke test.
 
 ### 3.2 Rented cloud GPU (long runs)
 
-Long runs do not use the local machine, so its GPU stays free.
+Everything that needs a GPU, or more CPU than the session has, runs here.
+Design details: `docs/cloud-design.md`.
 
-- Used for: Raman-0 pretraining and L1 teaching (Session 4b) and the full
-  5-round run of all arms (Session 7b).
+- Used for: corpus preparation, Raman-0 pretraining, L1 teaching and the
+  gate (Session 4b), the referee-time measurement and the full 5-round run
+  of all arms (Session 7b).
+- Driven by **one pasted command** over SSH. The instance pushes its logs,
+  metrics, markers and checkpoints to a private `deeppaz/raman-runs`
+  repository, where the session reads them.
 - The owner rents, starts and stops the instance. Claude Code never creates,
   resizes or deletes paid resources.
 - **The instance must be able to run Docker**, because the sandbox does.
   Many rented GPUs are themselves containers and cannot. Any step that runs
   the referee needs a VM-type instance or an equivalent that Session 2
-  names. Verify this on the chosen provider before paying for a long run.
+  names. Session 2 chose a Vast.ai VM instance. Verify it in a one-hour
+  trial before paying for a long run.
 - The referee is CPU-bound. The instance needs enough cores that verifying
-  one round's attempts is not slower than generating them; Session 5
-  measures this (section 7).
-- Everything that is not GPU work is finished locally first (corpus
-  download, cleaning, leakage check, tokenization), so the meter runs only
-  while the GPU is busy.
-- Rough estimate, to be replaced by Session 2's numbers: 1 to 3 GPU days for
-  Session 4b and 1 to 2 for Session 7b. The pretraining token budget behind
-  this (3 to 10 B tokens at 100M parameters) is an assumption, not a
-  measurement.
+  one round's attempts is not slower than generating them; measured on the
+  instance in the Session 7a preflight (section 7). At least 16 vCPU.
+- Corpus download, cleaning, leakage check and tokenization run on the
+  instance before the GPU work: the session has 2 cores and 30 GB. At about
+  $0.20 per hour this costs a few dollars.
+- Only a run-scoped GitHub token goes on the instance (read `raman`, write
+  `raman-runs`), revoked after the run. No other key or password.
+- Session 2 estimate: pretraining 6 B tokens is about 22.5 GPU hours; the
+  5-round run 20 to 40 hours. Corpus size is not yet measured and can lower
+  the budget (`docs/base-design.md`).
 
 ### 3.3 Rules for every long run
 
@@ -100,9 +111,9 @@ Long runs do not use the local machine, so its GPU stays free.
 - **Self-describing.** Each run writes its config, git commit, seed and start
   time next to its logs, so a later session can pick it up with no memory of
   the launching session.
-- **Same code path as local.** The cloud run uses the same image and the
-  same entry points as the local smoke test. Nothing is edited on the
-  instance by hand.
+- **Same code path as the session.** The cloud run uses the same image and
+  the same entry points as the session's dry runs and smoke test. Nothing is
+  edited on the instance by hand.
 
 Model-generated code executes only inside the sandbox, never on the host, on
 either machine.
@@ -114,7 +125,7 @@ Result of Session 1, full report in `docs/phase0.md`:
 - **Stack:** plain PyTorch 2.15.0 in Docker, our own nanoGPT-style code,
   Muon for 2D block matrices and AdamW for embeddings, bf16,
   `torch.compile`, SDPA. No third-party training repo.
-- **All three sizes fit locally.** 50M, 100M and 150M parameters train at
+- **All three sizes fit on the measured 16 GB card.** 50M, 100M and 150M parameters train at
   11.1 B, 7.4 B and 4.7 B tokens per day (Muon, batch 16, context 1024).
 - **Generation is not the bottleneck.** One full sampling pass (2000 tasks x
   k = 16 = 32,000 attempts) takes about 8, 10 and 14 minutes of GPU time.
@@ -177,8 +188,8 @@ A task = a Python function with a bug + a hidden test suite.
     the verdict.
   Session 2 decides how. A nonce alone is not enough: it only stops
   exit-code tricks.
-- The sandbox must run unchanged on the local machine and on the cloud
-  instance (section 3.2).
+- The sandbox must run unchanged in the session and on the cloud instance
+  (section 3.2).
 
 ### 5.3 Referee validation (must pass before any training)
 
@@ -189,7 +200,8 @@ A task = a Python function with a bug + a hidden test suite.
   read another attempt's files, and attempts to forge the pass signal.
 - Verdicts are deterministic across 3 reruns. Flaky tasks are dropped.
 - Validation is rerun on the cloud instance before any cloud run that uses
-  the referee. A referee that passed locally is not assumed to pass there.
+  the referee. A referee that passed in the session is not assumed to pass
+  there.
 
 **Deliverable:** generator, sandbox, referee, `docs/phase1.md` with task
 counts per level/split, referee validation results, frozen held-out hash.
@@ -207,8 +219,8 @@ Stop for approval.
   them, from the corpus. Log how the check was done.
 - Remove every HumanEval-derived problem and near-duplicates (section 5.1).
 - Tokenizer trained on this corpus only.
-- Corpus preparation and tokenization are CPU work and are done locally,
-  before the cloud instance is rented.
+- Corpus preparation and tokenization run on the instance (section 3.2),
+  from a pinned manifest, before pretraining starts.
 
 ### 6.2 Model
 
@@ -229,8 +241,8 @@ Stop for approval.
 L2 to L4 fix pairs are deliberately withheld. Whatever the model learns
 about them must come from self-training.
 
-Before the full run, a short local dry run of the exact training entry point
-must show: loss going down, a checkpoint written, and a restart from that
+Before the full run, a short dry run of the exact training entry point on a
+tiny config in the session must show: loss going down, a checkpoint written, and a restart from that
 checkpoint continuing correctly. Only then is the cloud run launched, under
 the rules of section 3.3.
 
@@ -266,9 +278,10 @@ One round:
 
 Run at least 5 rounds. Tune N, k and hyperparameters on **validation** only.
 
-The smoke test (Session 5) runs locally and also measures what Phase 0 did
-not: referee time per attempt and per round, at the parallelism the machine
-allows. That number sizes the CPU of the cloud instance for the full run.
+The smoke test (Session 5) runs in the session on a tiny model. Referee time
+per attempt and per round, which Phase 0 did not measure, is measured on the
+instance in the Session 7a preflight, at its real parallelism, before the
+full run is launched.
 
 The full run (Session 7b) runs on the cloud instance under the rules of
 section 3.3. A round that is interrupted restarts from its last completed
@@ -362,20 +375,21 @@ Do Session N from section 13. Follow section 14." Stop at the end of each.
 
 Sessions 4 and 7 are split in two because the run between the halves takes
 days and no session waits for it (section 3.3). The "a" half launches and
-stops; the "b" half starts when the owner says the run has finished.
+stops; the "b" half starts when the instance has written its `DONE` marker to `raman-runs`.
 
 | # | Model | Where | Work | Output |
 |---|---|---|---|---|
-| 1 | Opus 5.5 | local | Phase 0. **Done, waiting for approval.** | `docs/phase0.md` |
-| 2 | Fable 5.2 | local, no GPU | **Design only, no implementation.** (a) Referee: splits and freezing, input/output format, verdict logic, full cheat suite, every leakage path and how it is blocked, and how the two sandbox gaps of section 5.2 are closed. (b) Raman-0: corpus sources and the leakage check, tokenizer, model size from the Phase 0 table, pretraining and L1 teaching recipe, token budget and expected GPU hours, gate measurement. (c) Cloud runs: required instance type (it must run Docker), CPU cores needed for the referee, how code, data and checkpoints move between local and cloud, checkpoint interval, and how a run resumes after an interruption. Be adversarial. | `docs/referee-design.md`, `docs/base-design.md`, `docs/cloud-design.md` |
-| 3 | Opus 5.5 | local, no GPU | Implement Phase 1 exactly as designed. If the design is unworkable, stop and say so. | `docs/phase1.md` |
-| 4a | Opus 5.5 | local, then cloud | Implement Phase 2 as designed. Prepare the corpus and tokenizer locally. Pass the local dry run of section 6.3. Write `ops/` scripts. Once the owner has the instance up: set it up, rerun referee validation there, launch pretraining detached, write how to check on it, stop. | `docs/phase2-launch.md` |
-| 4b | Opus 5.5 | cloud | After the run finishes: L1 teaching, the gate, copy the Raman-0 checkpoint off the instance, report. Tell the owner when the instance can be stopped. | `docs/phase2.md` |
-| 5 | Opus 5.5 | local | Implement Phase 3 with arms A to D. Smoke test only: 1 round, 50 tasks, k=2. Measure referee time per attempt and per round. | `docs/phase3-impl.md` |
-| 6 | Fable 5.2 | local, no GPU | **Review only, no code changes.** Leakage into training or corpus, ways to pass the referee without a real fix, differences between arms beyond the intended one, evaluation mistakes, anything that makes section 9 unmeasurable, and anything in the cloud path that could lose or corrupt a run. | `docs/review.md` |
-| 7a | Opus 5.5 | local, then cloud | Fix every finding, rerun referee validation and the smoke test locally. Once the owner has the instance up: rerun referee validation there, launch all arms for 5 rounds detached, write how to check on them, stop. | `docs/rounds-launch.md` |
-| 7b | Opus 5.5 | cloud | After the runs finish: collect logs and checkpoints, write the round reports. Tell the owner when the instance can be stopped. | `docs/rounds/` |
-| 8 | Fable 5.2 | local, no GPU | Phase 4 analysis and verdict. | `docs/results.md` |
+| 1 | Opus 5.5 | owner's PC | Phase 0. **Done.** | `docs/phase0.md` |
+| 2 | Fable 5.2, finished by Opus 5.5 | session | Design only. **Done, waiting for approval.** Referee, Raman-0, cloud runs. | `docs/referee-design.md`, `docs/base-design.md`, `docs/cloud-design.md` |
+| 3 | Opus 5.5 | session (Docker Hub allowed) | Implement Phase 1 exactly as designed. If the design is unworkable, stop and say so. | `docs/phase1.md` |
+| 4a | Opus 5.5 | session | Implement Phase 2 and `ops/` as designed. Pass the session dry run of section 6.3. Tell the owner exactly what to rent and what to paste. Stop. | `docs/phase2-launch.md` |
+| trial | owner | instance | One-hour trial of `docs/cloud-design.md` section 3. Destroy after. | output pasted to the session |
+| 4b | Opus 5.5 | session, reading `raman-runs` | After the instance writes `DONE`: check corpus stats, leakage log, loss curves, the gate; report. Tell the owner the instance can be destroyed. | `docs/phase2.md` |
+| 5 | Opus 5.5 | session | Implement Phase 3 with arms A to D. Smoke test only, tiny model on CPU: 1 round, 50 tasks, k=2. | `docs/phase3-impl.md` |
+| 6 | Fable 5.2 | session | **Review only, no code changes.** Leakage into training or corpus, ways to pass the referee without a real fix, differences between arms beyond the intended one, evaluation mistakes, anything that makes section 9 unmeasurable, and anything in the cloud path that could lose or corrupt a run. | `docs/review.md` |
+| 7a | Opus 5.5 | session, then instance | Fix every finding, rerun referee validation and the smoke test. The instance preflight measures referee time; the run launches only if one round fits its estimate. | `docs/rounds-launch.md` |
+| 7b | Opus 5.5 | session, reading `raman-runs` | After `DONE`: collect logs and checkpoints, write the round reports. Tell the owner the instance can be destroyed. | `docs/rounds/` |
+| 8 | Fable 5.2 | session | Phase 4 analysis and verdict. | `docs/results.md` |
 
 ## 14. Working rules for Claude Code
 
@@ -412,7 +426,7 @@ stops; the "b" half starts when the owner says the run has finished.
 | Pretraining takes too long on one GPU | Size the model from measured Phase 0 throughput; long runs on a rented GPU |
 | Rented instance is interrupted or lost mid-run | Checkpoints and logs copied off the instance on a fixed interval; every run resumable (section 3.3) |
 | Rented instance cannot run Docker, so the referee cannot run | Instance type fixed in Session 2 and verified before paying for a long run (section 3.2) |
-| Referee is slower than generation and becomes the bottleneck | Measured in Session 5; cloud CPU sized from that number |
-| Cloud and local behave differently | Same image and entry points on both; referee validation rerun on the instance |
-| Paying for an idle instance | CPU work done locally first; runs launched detached; each "b" session says when to stop the instance |
+| Referee is slower than generation and becomes the bottleneck | One container per attempt is expected to be slow; measured in the 7a preflight on the instance; at least 16 vCPU |
+| Session and instance behave differently | Same image and entry points on both; referee validation rerun on the instance |
+| Paying for an idle instance | Runs end with a `DONE` marker and self-stop where possible; the session polls `raman-runs` and tells the owner when to destroy the instance |
 | A session burns usage waiting for a run | Sessions 4 and 7 split into launch and collect; no session waits (section 14) |
