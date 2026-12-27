@@ -24,7 +24,7 @@ paid resources and never sees the token.
 ```
 export GH_TOKEN=<token>
 git -c credential.helper='!f(){ echo username=x-access-token; echo "password=$GH_TOKEN"; }; f' \
-    clone --depth 1 https://github.com/deeppaz/raman && cd raman && ./ops/run.sh trial
+    clone --depth 1 -b session-4a https://github.com/deeppaz/raman && cd raman && ./ops/run.sh trial
 ```
 
 ## Trial (first rental, about 15 minutes, under $0.10)

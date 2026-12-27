@@ -3,7 +3,7 @@
 #
 #   export GH_TOKEN=<run token>
 #   git -c credential.helper='!f(){ echo username=x-access-token; echo "password=$GH_TOKEN"; }; f' \
-#       clone --depth 1 https://github.com/deeppaz/raman && cd raman && ./ops/run.sh base
+#       clone --depth 1 -b session-4a https://github.com/deeppaz/raman && cd raman && ./ops/run.sh base
 #
 # Stages: trial | corpus | pretrain | teach-l1 | gate | base (= corpus, pretrain, teach-l1, gate)
 # Add --resume to continue a stage from its last checkpoint.
@@ -71,8 +71,15 @@ fi
 [[ -d "$RESULTS/.git" ]] || git clone -q --depth 1 https://github.com/deeppaz/raman-runs "$RESULTS" \
   || fail "cannot clone deeppaz/raman-runs (does it exist, does the token allow it?)"
 
-# python packages
-python3 -m pip install -q -r "$HERE/requirements.txt" >>"$LOG" 2>&1 || fail "pip install"
+# python 3.13 in its own venv (the VM's system Python is too old for the pins)
+VENV="$HOME/raman-venv"
+if [[ ! -x "$VENV/bin/python3" ]]; then
+  command -v uv >/dev/null || { curl -LsSf https://astral.sh/uv/install.sh | sh >>"$LOG" 2>&1; export PATH="$HOME/.local/bin:$PATH"; }
+  command -v uv >/dev/null || fail "uv install"
+  uv venv -q --python 3.13 "$VENV" >>"$LOG" 2>&1 || fail "python 3.13 venv"
+fi
+export PATH="$VENV/bin:$HOME/.local/bin:$PATH"
+uv pip install -q --python "$VENV/bin/python3" -r "$HERE/requirements.txt" >>"$LOG" 2>&1 || fail "pip install"
 python3 -c "import torch; assert torch.cuda.is_available()" || fail "torch sees no GPU"
 
 # sandbox image: base pinned by digest, trust on first use, recorded in raman-runs
@@ -116,6 +123,6 @@ fi
 say "referee validation (hashes, 3 reruns, cheat suite)"
 python3 -m referee.run_validation > "$RUNS/referee_validation.json" 2>>"$LOG" || fail "referee validation"
 
-tmux new-session -d -s raman "RUN_STAGE=$STAGE RUN_ID=$RUN_ID RESUME=$RESUME $HERE/ops/run.sh _run"
+tmux new-session -d -s raman "PATH=$PATH RUN_STAGE=$STAGE RUN_ID=$RUN_ID RESUME=$RESUME $HERE/ops/run.sh _run"
 say "started in tmux session 'raman'. You can close SSH now."
 echo "  watch:  tail -f $LOG        attach: tmux attach -t raman"
