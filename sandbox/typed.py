@@ -72,7 +72,10 @@ def decode(e):
     if tag == "t":
         return tuple(decode(x) for x in e[1])
     if tag == "d":
-        return {_hashable(decode(k)): decode(x) for k, x in e[1]}
+        d = {_hashable(decode(k)): decode(x) for k, x in e[1]}
+        if len(d) != len(e[1]):
+            raise ValueError("duplicate dict keys")
+        return d
     if tag == "S":
         return {_hashable(decode(x)) for x in e[1]}
     if tag == "F":

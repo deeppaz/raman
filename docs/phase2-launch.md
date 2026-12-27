@@ -66,3 +66,14 @@ Total about one day, roughly $6–8 at $0.25–0.30/h. Progress is pushed to
 
 No Claude or Anthropic key, no Vast key, no passwords. The token sits only in
 the shell environment (git reads it through the helper), never on disk.
+
+## Phase 3 (Session 7)
+
+Same paste, other stages:
+
+1. `./ops/run.sh rounds-preflight`: teaches the rounds' Raman-0 on half T,
+   then one short round (200 tasks, k=16, 50 fine-tune steps) to measure the
+   time per round and check self-stop. Report in `raman-runs`.
+2. `./ops/run.sh rounds`: the 5 rounds. Resume with `./ops/run.sh rounds --resume`
+   (continues the same run). Self-stop is still unverified on Vast VMs until
+   the preflight shows it worked.

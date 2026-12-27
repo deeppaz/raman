@@ -36,8 +36,12 @@ from base.model import GPT
 from base.pretrain import Stream
 from base.teach import build_pairs, load_pool, pair
 from referee.verdict import judge_many
+from tasks import split as frozen_split
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+AUDIT_STOP = 0.02  # referee-design: stop if more than 2% of verified attempts fail the audit inputs
+# settings that may change on a resume without changing results
+RESUME_FREE = {"judge_workers", "gen_bsz", "rounds"}
 LEVELS = ["L1", "L2", "L3", "L4"]
 TRAINED_ARMS = ["A2", "B", "C", "D"]
 
@@ -50,8 +54,12 @@ class Run:
         self.tok = tokenizer.load(os.path.join(a.tokens_dir, "tokenizer.json"))
         self.sp = tokenizer.ids(self.tok)
         self.corpus = Stream(os.path.join(a.tokens_dir, "train.bin"), a.seed + 7)
-        self.pool = {t["task_id"]: t for t in load_pool(set(LEVELS))}
-        self.l1_pairs, _ = build_pairs(self.tok, [t for t in self.pool.values() if t["level"] == "L1"])
+        # M4: rounds draw only from half R; Raman-0 was taught L1 pairs from half T only
+        self.pool = {t["task_id"]: t for t in load_pool(set(LEVELS), "R")}
+        self.l1_pairs, _ = build_pairs(self.tok, load_pool({"L1"}, "T"))
+        self.siblings = {k: set(v["sibling_task_ids"]) for k, v in
+                         json.load(open(os.path.join(ROOT, "tasks", "eval_siblings.json"))).items() if k != "sha256"}
+        self.run_id = os.path.basename(os.path.dirname(os.path.abspath(self.dir)))
         self.dev = torch.device("cuda" if torch.cuda.is_available() else "cpu")
         self._models = {}
 
@@ -149,22 +157,37 @@ class Run:
 
     def attempts(self, r, arm, tasks):
         """k sampled attempts per task with the arm's current model, judged."""
-        f = self.path(f"round_{r}", arm, "attempts.jsonl")
+        f = self.path(f"round_{r}", arm, "attempts.jsonl.gz")
         if self.done(f"round_{r}", arm, "attempts"):
-            return [json.loads(l) for l in open(f)]
+            return [json.loads(l) for l in gzip.open(f, "rt")]
         t0 = time.time()
         att = self.sample(self.ckpt(arm, r), tasks, self.a.k, self.a.temperature, self.a.seed * 31 + r)
         gen_s = time.time() - t0
         v = self.judge(att) if arm == "B" else [{"verdict": None}] * len(att)
         rows = [{"task_id": t["task_id"], "level": t["level"], "output": o, "verdict": x["verdict"]}
                 for (t, o), x in zip(att, v)]
-        with open(f, "w") as fh:  # written whole, then marked: a partial set is never reused
+        audit = None
+        if arm == "B":  # M1: every verified attempt is re-run on the task's audit inputs
+            idx = [i for i, x in enumerate(rows) if x["verdict"] == "pass"]
+            va = judge_many([(self.pool[rows[i]["task_id"]], rows[i]["output"]) for i in idx],
+                            workers=self.a.judge_workers, which="audit") if idx else []
+            for i, x in zip(idx, va):
+                rows[i]["audit"] = x["verdict"]
+            fp = sum(x["verdict"] != "pass" for x in va)
+            audit = {"verified": len(idx), "audit_fail": fp, "rate": round(fp / max(1, len(idx)), 4)}
+            json.dump(audit, open(self.path(f"round_{r}", "B", "audit.json"), "w"))
+        tmp = f + ".tmp"
+        with gzip.open(tmp, "wt") as fh:  # written whole, then marked: a partial set is never reused
             for row in rows:
                 fh.write(json.dumps(row) + "\n")
+        os.replace(tmp, f)
         self.mark(f"round_{r}", arm, "attempts")
         self.log(round=r, arm=arm, step="attempts", n=len(rows), gen_sec=round(gen_s),
                  judge_sec=round(time.time() - t0 - gen_s),
-                 passed=sum(x["verdict"] == "pass" for x in rows))
+                 passed=sum(x["verdict"] == "pass" for x in rows), audit=audit)
+        if audit and audit["rate"] > AUDIT_STOP:
+            raise SystemExit(f"audit false-positive rate {audit['rate']} > {AUDIT_STOP} in round {r}: "
+                             "the referee's hidden tests are too weak for these attempts; stop and diagnose")
         return rows
 
     def greedy_fail(self, r, tasks):
@@ -192,7 +215,7 @@ class Run:
         if arm == "B":
             seen = {}
             for x in att:
-                if x["verdict"] != "pass":
+                if x["verdict"] != "pass" or x.get("audit", "pass") != "pass":
                     continue
                 key = (x["task_id"], hashlib.sha1(self.norm(x["output"]).encode()).hexdigest())
                 if key in seen or sum(1 for k in seen if k[0] == x["task_id"]) >= self.a.cap:
@@ -220,7 +243,7 @@ class Run:
         rows = []
         for q in range(1, r + 1):
             f = self.path(f"round_{q}", arm, "data.jsonl")
-            if os.path.exists(f):
+            if self.done(f"round_{q}", arm, "data"):  # M6: never a half-written file
                 rows += [json.loads(l) for l in open(f)]
         return rows
 
@@ -262,8 +285,15 @@ class Run:
             tasks = [json.load(open(p)) for p in sorted(glob.glob(os.path.join(ROOT, "tasks", "frozen", split, "*.json")))]
             tasks = tasks[:self.a.eval_limit] if self.a.eval_limit else tasks
             ck = self.path(f"round_{r}", arm, "model.pt") if arm != "A" else self.a.raman0
+            entry = {"run_id": self.run_id, "reason": f"loop round {r} arm {arm}", "split": split,
+                     "ckpt_sha256": hashlib.sha256(open(ck, "rb").read()).hexdigest(), "n": len(tasks)}
+            if split != "validation":  # m3: the look is recorded before it happens
+                self.ledger({**entry, "event": "start"})
             att = self.sample(ck, tasks, 1, 0.0, 0)
             v = self.judge(att)
+            with gzip.open(self.path(f"round_{r}", arm, f"eval_{split}_outputs.jsonl.gz"), "wt") as fh:  # M2
+                for t, (_, o), x in zip(tasks, att, v):
+                    fh.write(json.dumps({"task_id": t["task_id"], "output": o, **x}) + "\n")
             by = {}
             for t, x in zip(tasks, v):
                 d = by.setdefault(t["level"], {"n": 0, "pass": 0, "wrong": 0, "invalid": 0, "empty": 0})
@@ -273,17 +303,28 @@ class Run:
                 d["rate"] = round(d["pass"] / d["n"], 4)
                 d["ci95"] = wilson(d["pass"], d["n"])
             k = sum(x["verdict"] == "pass" for x in v)
+            sib = self.siblings.get(split, set())
+            free = [(t, x) for t, x in zip(tasks, v) if t["task_id"] not in sib]
+            kf = sum(x["verdict"] == "pass" for _, x in free)
             res = {"round": r, "arm": arm, "split": split, "n": len(tasks), "pass": k,
                    "rate": round(k / max(1, len(tasks)), 4), "by_level": dict(sorted(by.items())),
+                   "valid_rate": round(sum(x["verdict"] not in ("invalid", "empty") for x in v) / max(1, len(v)), 4),
+                   "sibling_free": {"n": len(free), "pass": kf, "rate": round(kf / max(1, len(free)), 4),
+                                    "ci95": wilson(kf, len(free))},
                    "per_task": {t["task_id"]: x["verdict"] for t, x in zip(tasks, v)}}
             if split != "validation":
-                os.makedirs(os.path.join(ROOT, "runs"), exist_ok=True)
-                with open(os.path.join(ROOT, "runs", "heldout_ledger.jsonl"), "a") as fh:
-                    fh.write(json.dumps({"time": time.time(), "reason": f"loop round {r} arm {arm}",
-                                         **{k: res[k] for k in ("split", "n", "pass", "rate")}}) + "\n")
+                self.ledger({**entry, "event": "result", "pass": k, "rate": res["rate"]})
         json.dump(res, open(f, "w"), indent=1)
         self.mark(f"round_{r}", arm, f"eval_{split}")
         return res
+
+    def ledger(self, entry):
+        path = os.environ.get("RAMAN_LEDGER", os.path.join(ROOT, "runs", "heldout_ledger.jsonl"))
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "a") as fh:
+            fh.write(json.dumps({"time": time.time(), **entry}) + "\n")
+            fh.flush()
+            os.fsync(fh.fileno())
 
     # ------------------------------------------------------------ one round
     def round(self, r):
@@ -310,11 +351,17 @@ class Run:
         report = {"round": r, "probe": probe, "tasks": len(tasks), "steps": steps,
                   "data": {arm: len(cum[arm]) for arm in cum}, "new_B_by_level": b_counts,
                   "attempt_pass_B": round(sum(x["verdict"] == "pass" for x in att_b) / max(1, len(att_b)), 4),
+                  "audit_B": json.load(open(self.path(f"round_{r}", "B", "audit.json"))),
                   "eval": {}}
         for arm in ["A"] + TRAINED_ARMS:
             for sp in splits:
                 e = self.evaluate(r, arm, sp)
-                report["eval"].setdefault(arm, {})[sp] = {k: e[k] for k in ("n", "pass", "rate", "by_level")}
+                report["eval"].setdefault(arm, {})[sp] = {k: e.get(k) for k in ("n", "pass", "rate", "by_level",
+                                                                                 "valid_rate", "sibling_free")}
+                if arm == "A" and r == 1 and sp == "heldout" and not self.a.no_gate:  # SPEC 6.4 gate for the T-taught Raman-0
+                    l1 = e["by_level"].get("L1", {}).get("rate", 0)
+                    if l1 < 0.10 or e["valid_rate"] < 0.80:
+                        raise SystemExit(f"Raman-0 gate failed: held-out L1 {l1}, valid {e['valid_rate']}")
         report["sec"] = round(time.time() - t0)
         json.dump(report, open(self.path(f"round_{r}", "report.json"), "w"), indent=1)
         self.mark(f"round_{r}", "round")
@@ -345,9 +392,17 @@ def main():
     ap.add_argument("--eval-limit", type=int)
     ap.add_argument("--heldout", action="store_true", help="also evaluate held-out sets (counted in the ledger)")
     ap.add_argument("--seed", type=int, default=1)
+    ap.add_argument("--no-gate", action="store_true", help="smoke tests only: skip the round-1 Raman-0 gate")
     a = ap.parse_args()
+    frozen_split.verify(os.path.join(ROOT, "tasks", "frozen"))  # m2: evaluation sets are the frozen ones
     run = Run(a)
-    json.dump(vars(a), open(run.path("loop_config.json"), "w"), indent=1)
+    cfg = run.path("loop_config.json")
+    if os.path.exists(cfg):  # M6: a resume must not silently change settings that shape results
+        old = json.load(open(cfg))
+        diff = {k for k in set(old) | set(vars(a)) if old.get(k) != vars(a).get(k)} - RESUME_FREE
+        if diff:
+            raise SystemExit(f"loop_config differs from the run being resumed: {sorted(diff)}")
+    json.dump(vars(a), open(cfg, "w"), indent=1)
     for r in range(1, a.rounds + 1):
         run.round(r)
 

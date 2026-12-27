@@ -82,3 +82,21 @@ attempt set is never reused.
      generation model still cached; the loop now frees it before training.
      Rerunning the same command resumed at training: attempts and data were
      read back, not regenerated.
+
+## Session 7a changes
+
+See `docs/review-response.md` for every review finding and `docs/preregistration.md`
+for the analyses fixed before 7b. In short: seed halves (rounds use half R,
+the rounds' Raman-0 is taught on half T at the start of the rounds stage),
+audit stop rule, saved eval outputs, sibling-free rates, ledger start/result
+entries with checkpoint hashes, resume checks, and a hardened referee.
+
+Re-checks after the changes:
+- Referee validation: 1,014 frozen tasks, 3 reruns, 0 failures, 0 flaky; cheat
+  suite (now 25 cheats incl. the review's availability attacks) on 54 tasks:
+  0 passed.
+- Tiny model, 2 rounds, killed after round 2's B attempts and resumed: B's
+  attempts read back, C's regenerated, D cumulative 60 = 30 + 30, all eval
+  outputs written; smoke ledger kept apart.
+- Real `raman0_l1.pt` (taught on all seeds, so it remembers R too), 1 round,
+  20 tasks: B 55% of attempts verified, 22 re-run on audit inputs, 0 failed.

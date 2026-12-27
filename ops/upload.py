@@ -1,6 +1,9 @@
 """Upload files as assets of the release named after the run, and verify them.
 
-    python3 ops/upload.py RUN_ID FILE [FILE ...]
+    python3 ops/upload.py RUN_ID FILE[::ASSET_NAME] [...]
+
+Asset names must be unique within a release: pass FILE::NAME when two files
+share a basename (round models are all model.pt).
 
 Skips files already uploaded with the same size. Prints one line per file and
 exits non-zero if any file is not on the release afterwards, so a failure is
@@ -44,15 +47,24 @@ def release(run_id):
 
 
 def main():
-    run_id, files = sys.argv[1], [f for f in sys.argv[2:] if os.path.isfile(f)]
+    run_id = sys.argv[1]
+    files = []
+    for arg in sys.argv[2:]:
+        path, _, name = arg.partition("::")
+        if os.path.isfile(path):
+            files.append((path, name or os.path.basename(path)))
+    names = [n for _, n in files]
+    dup = {n for n in names if names.count(n) > 1}
+    if dup:
+        raise SystemExit(f"upload: duplicate asset names {sorted(dup)}")
     if not files:
         return 0
     rel = release(run_id)
     st, assets = call("GET", f"{API}/releases/{rel['id']}/assets?per_page=100")
     have = {a["name"]: a for a in assets} if st == 200 else {}
     bad = 0
-    for f in files:
-        name, size = os.path.basename(f), os.path.getsize(f)
+    for f, name in files:
+        size = os.path.getsize(f)
         if name in have and have[name]["size"] == size:
             continue
         if name in have:

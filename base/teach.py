@@ -22,9 +22,16 @@ from base.pretrain import CTX, Stream, lr_scale
 POOL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tasks", "train_pool.jsonl.gz")
 
 
-def load_pool(levels):
+HALVES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tasks", "seed_halves.json")
+
+
+def load_pool(levels, half=None):
+    """Train-pool tasks at these levels; half "T" or "R" keeps only that half's seeds (M4)."""
+    keep = None
+    if half:
+        keep = {s for s, h in json.load(open(HALVES))["seed_half"].items() if h == half}
     with gzip.open(POOL, "rt") as f:
-        return [t for t in map(json.loads, f) if t["level"] in levels]
+        return [t for t in map(json.loads, f) if t["level"] in levels and (keep is None or t["seed_id"] in keep)]
 
 
 def pair(tok, task):
@@ -64,6 +71,7 @@ def main():
     ap.add_argument("--init", required=True)
     ap.add_argument("--tokens-dir", default=None)
     ap.add_argument("--levels", default="L1")
+    ap.add_argument("--seed-half", choices=["T", "R"], help="teach only on this half of the seeds")
     ap.add_argument("--epochs", type=float, default=3.0)
     ap.add_argument("--bsz", type=int, default=16)
     ap.add_argument("--corpus-share", type=float, default=0.15)
@@ -79,7 +87,7 @@ def main():
     amp = dev.type == "cuda"
     tok = tokenizer.load(os.path.join(tok_dir, "tokenizer.json"))
     pad = tok.token_to_id("<|pad|>")
-    pairs, dropped = build_pairs(tok, load_pool(set(a.levels.split(","))))
+    pairs, dropped = build_pairs(tok, load_pool(set(a.levels.split(",")), a.seed_half))
     corpus = Stream(os.path.join(tok_dir, "train.bin"), a.seed + 7)
     ck = torch.load(a.init, map_location=dev)
     model = GPT(**ck["config"]).to(dev)
@@ -90,7 +98,7 @@ def main():
     total = int(task_steps / (1 - a.corpus_share))
     stop = min(total, a.max_steps) if a.max_steps else total
     os.makedirs(a.run, exist_ok=True)
-    json.dump({"pairs": len(pairs), "dropped_too_long": dropped, "levels": a.levels, "steps": total,
+    json.dump({"pairs": len(pairs), "dropped_too_long": dropped, "levels": a.levels, "seed_half": a.seed_half, "steps": total,
                "bsz": a.bsz, "epochs": a.epochs, "corpus_share": a.corpus_share, "init": a.init},
               open(os.path.join(a.run, "teach_meta.json"), "w"), indent=1)
     log = open(os.path.join(a.run, "teach_log.jsonl"), "a")

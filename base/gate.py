@@ -82,7 +82,7 @@ def main():
     verdicts = judge_many(list(zip(tasks, outs)))
     by = {}
     for t, v in zip(tasks, verdicts):
-        key = t["level"] if a.split != "heldout_ops" else "HO" + t["level"][1:]
+        key = t["level"]  # m9: heldout_ops levels are already named HO1/HO2/HO4 by the task files
         d = by.setdefault(key, {"n": 0, "pass": 0, "wrong": 0, "invalid": 0, "empty": 0})
         d["n"] += 1
         d[v["verdict"]] += 1

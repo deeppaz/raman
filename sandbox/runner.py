@@ -5,7 +5,7 @@ stdin: one JSON object
 or, for task generation only (trusted code: canonicals and our own mutants),
     {"batch": [{"code", "entry", "inputs"}, ...], "per_input_timeout": float}
 
-stdout (private fd): length-prefixed JSON frames.
+stdout (private fd): length-prefixed JSON frames, always starting with {"hello": 1}.
     single: {"i": k, "o": outcome} per input in order, then {"done": n}
     batch:  {"j": job, "i": k, "o": outcome} ..., {"jdone": job} per job, then {"done": jobs}
 outcome: ["ok", enc] | ["raised", ExceptionName] | ["error", reason]
@@ -86,6 +86,7 @@ def main():
         data = json.dumps(obj, separators=(",", ":")).encode()
         out.write(struct.pack(">I", len(data)) + data)
 
+    frame({"hello": 1})  # before any candidate code: the host knows the container started
     timeout = float(job.get("per_input_timeout", 2.0))
     signal.signal(signal.SIGALRM, _alarm)
     sys.setrecursionlimit(3000)

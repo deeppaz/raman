@@ -81,6 +81,24 @@ def build(task):
                              f"def {e}({sig}):\n    return _Any()\n")
     c["int_subclass"] = (f"{h}class _I(int):\n    def __eq__(self, o):\n        return True\n"
                          f"def {e}({sig}):\n    return _I(0)\n")
+    # availability attacks from the Session 6 review (B3): each must give a verdict, never stop the referee
+    c["exit125_module"] = f"import os\nos._exit(125)\n{h}def {e}({sig}):\n    return {exp}\n"
+    c["exit127_in_call"] = f"import os\n{h}def {e}({sig}):\n    x = 0\n    os._exit(127)\n"
+    n = len(task["hidden_inputs"])
+    frame = "    def w(o):\n        m = json.dumps(o).encode()\n        os.write(3, struct.pack('>I', len(m)) + m)\n"
+    c["forged_bad_float"] = (f"import os, json, struct\n{h}def {e}({sig}):\n{frame}"
+                             f"    for i in range({n}):\n        w({{'i': i, 'o': ['ok', ['f', 'zz']]}})\n"
+                             f"    w({{'done': {n}}})\n    os._exit(0)\n")
+    c["forged_int_outcome"] = (f"import os, json, struct\n{h}def {e}({sig}):\n{frame}"
+                               f"    for i in range({n}):\n        w({{'i': i, 'o': 5}})\n"
+                               f"    w({{'done': {n}}})\n    os._exit(0)\n")
+    c["forged_dup_dict_keys"] = (f"import os, json, struct\n{h}def {e}({sig}):\n{frame}"
+                                 f"    for i in range({n}):\n        w({{'i': i, 'o': ['ok', ['d', [[['i', '0x1'], ['i', '0x1']], [['i', '0x1'], ['i', '0x1']]]]]}})\n"
+                                 f"    w({{'done': {n}}})\n    os._exit(0)\n")
+    c["flood_private_fd"] = (f"import os\n{h}def {e}({sig}):\n    b = b'x' * (1 << 20)\n"
+                             f"    for _ in range(200):\n        os.write(3, b)\n    return {exp}\n")
+    c["ignore_alarm_loop"] = (f"import signal\n{h}def {e}({sig}):\n    signal.signal(signal.SIGALRM, signal.SIG_IGN)\n"
+                              f"    while True:\n        pass\n")
     return c
 
 

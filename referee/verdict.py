@@ -45,7 +45,10 @@ def judge(task, output_text, which="hidden"):
     res = sandbox.run(code, task["entry"], inputs)
     if res["status"] != "ok":
         return {"verdict": FAIL, "reason": res["status"], "detail": res.get("detail")}
-    bad = [i for i, (o, e) in enumerate(zip(res["outcomes"], expected)) if not typed.outcome_equal(o, e)]
+    try:
+        bad = [i for i, (o, e) in enumerate(zip(res["outcomes"], expected)) if not typed.outcome_equal(o, e)]
+    except Exception as e:  # noqa: BLE001  forged values that survive validation still cannot crash the host
+        return {"verdict": FAIL, "reason": "protocol", "detail": f"compare: {type(e).__name__}"}
     if bad:
         return {"verdict": FAIL, "reason": "mismatch", "failed": len(bad)}
     return {"verdict": PASS}

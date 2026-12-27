@@ -16,6 +16,10 @@ STAGE="${1:?stage}"; shift || true
 RESUME=""; [[ "${1:-}" == "--resume" ]] && RESUME="--resume"
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 export RAMAN_DATA="${RAMAN_DATA:-$HOME/raman-data}"
+if [[ -z "${RUN_ID:-}" && -n "$RESUME" ]]; then  # --resume continues the latest run of this stage
+  RUN_ID=$(ls -1t "$RAMAN_DATA/runs" 2>/dev/null | grep -E -- "-$STAGE\$" | head -1)
+  [[ -n "$RUN_ID" ]] || { echo "no earlier run of stage $STAGE to resume"; exit 2; }
+fi
 RUN_ID="${RUN_ID:-$(date -u +%Y%m%d-%H%M)-$STAGE}"
 RUNS="$RAMAN_DATA/runs/$RUN_ID"
 RESULTS="$HOME/raman-runs"
@@ -40,9 +44,13 @@ if [[ "$STAGE" == _run ]]; then
   run_teach()    { python3 -m base.teach --run "$PT" --init "$PT/raman0_pretrained.pt" >>"$LOG" 2>&1; }
   run_gate()     { python3 -m base.gate --ckpt "$PT/raman0_l1.pt" --split validation >>"$LOG" 2>&1; }
   R0="$RAMAN_DATA/raman0"
-  fetch_raman0() { mkdir -p "$R0"; [[ -f "$R0/raman0_l1.pt" && -f "$R0/tokenizer.json" && -f "$R0/train.bin" ]] && return 0
-                   python3 "$HERE/ops/fetch_release.py" "${RAMAN0_RELEASE:-raman0-v1}" "$R0" raman0_l1.pt tokenizer.json train.bin >>"$LOG" 2>&1; }
-  run_loop()     { fetch_raman0 && python3 -m rounds.loop --run "$RUNS/rounds" --raman0 "$R0/raman0_l1.pt" --tokens-dir "$R0" \
+  fetch_raman0() { mkdir -p "$R0"; [[ -f "$R0/raman0_pretrained.pt" && -f "$R0/tokenizer.json" && -f "$R0/train.bin" ]] && return 0
+                   python3 "$HERE/ops/fetch_release.py" "${RAMAN0_RELEASE:-raman0-v1}" "$R0" raman0_pretrained.pt tokenizer.json train.bin >>"$LOG" 2>&1; }
+  # M4: the rounds' Raman-0 is taught L1 pairs from seed half T only; the rounds use half R
+  teach_T()      { [[ -f "$RUNS/teach_T/raman0_T.pt" ]] && return 0
+                   python3 -m base.teach --run "$RUNS/teach_T" --init "$R0/raman0_pretrained.pt" --tokens-dir "$R0" \
+                   --seed-half T --out raman0_T.pt >>"$LOG" 2>&1; }
+  run_loop()     { fetch_raman0 && teach_T && python3 -m rounds.loop --run "$RUNS/rounds" --raman0 "$RUNS/teach_T/raman0_T.pt" --tokens-dir "$R0" \
                    --judge-workers "$(nproc)" $LOOP_ARGS >>"$LOG" 2>&1; }
   case "$STAGE" in
     rounds-preflight) LOOP_ARGS="--rounds 1 --tasks 200 --k 16 --max-steps 50 ${LOOP_EXTRA:-}" run_loop ;;
@@ -53,7 +61,7 @@ if [[ "$STAGE" == _run ]]; then
     gate)     run_gate ;;
     base)     { [[ -f "$RAMAN_DATA/tokens/train.bin" ]] || run_corpus; } && run_pretrain && run_teach && run_gate ;;
   esac && status=DONE || status=FAILED
-  kill $SYNC 2>/dev/null || true
+  kill $SYNC 2>/dev/null || true; wait $SYNC 2>/dev/null || true
   date -u +%FT%TZ > "$RUNS/$status"
   if "$HERE/ops/sync.sh" "$RUNS" "$RESULTS" final >>"$LOG" 2>&1; then uploaded=1; else uploaded=0; echo "checkpoint upload failed; instance kept running so nothing is lost" > "$RUNS/UPLOAD_FAILED"; "$HERE/ops/sync.sh" "$RUNS" "$RESULTS" >>"$LOG" 2>&1 || true; fi
   say "$status (uploaded=$uploaded)"

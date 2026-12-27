@@ -1,15 +1,23 @@
 """Host side of the sandbox: one locked-down container per attempt."""
 import json
 import os
+import select
 import struct
 import subprocess
+import sys
+import time
 import uuid
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "sandbox"))
+import typed  # noqa: E402
 
 IMAGE = os.environ.get("RAMAN_SANDBOX_IMAGE", "raman-sandbox:local")
 RUNTIME = os.environ.get("RAMAN_SANDBOX_RUNTIME")  # e.g. "runsc" if available
 PER_INPUT_TIMEOUT = 2.0
-WALL_TIMEOUT = 10.0
+WALL_TIMEOUT = 10.0       # from the hello frame, not from `docker run`
+STARTUP_TIMEOUT = 60.0    # waiting for hello: a slow daemon, never the code's fault
 MAX_OUTPUT = 256 * 1024
+OUTCOME_TAGS = {"ok", "raised", "error"}
 
 
 def _docker_cmd(name):
@@ -21,6 +29,7 @@ def _docker_cmd(name):
         "--pids-limit", "64", "--memory", "256m", "--memory-swap", "256m",
         "--cpus", "1", "--user", "65534:65534",
         "-e", "PYTHONHASHSEED=0", "--log-driver", "none",
+        "--ulimit", "cpu=20:21",  # the container's own deadline if the host dies
     ]
     if RUNTIME:
         cmd += ["--runtime", RUNTIME]
@@ -28,8 +37,11 @@ def _docker_cmd(name):
 
 
 def _kill(name):
-    subprocess.run(["docker", "kill", name], capture_output=True)
-    subprocess.run(["docker", "rm", "-f", name], capture_output=True)
+    for cmd in (["docker", "kill", name], ["docker", "rm", "-f", name]):
+        try:
+            subprocess.run(cmd, capture_output=True, timeout=20)
+        except subprocess.TimeoutExpired:
+            pass
 
 
 def parse_frames(data):
@@ -49,22 +61,87 @@ class SandboxUnavailable(RuntimeError):
     """Docker could not start the container. Never a verdict on the code."""
 
 
-INFRA_ERRORS = (b"Cannot connect to the Docker daemon", b"Is the docker daemon running", b"No such image",
-                b"Unable to find image", b"error during connect", b"docker: Error response from daemon")
-
-
-def check_infra(proc):
-    if proc.stdout:
-        return
-    if proc.returncode in (125, 126, 127) or any(e in proc.stderr for e in INFRA_ERRORS):
-        raise SandboxUnavailable(f"docker exit {proc.returncode}: {proc.stderr[:200]!r}")
-
-
 def ensure_available():
-    """Fail fast before judging anything: the daemon answers and the image exists."""
-    p = subprocess.run(["docker", "image", "inspect", IMAGE], capture_output=True, timeout=30)
+    """Fail fast before judging anything: the daemon answers and the image exists.
+    Also removes attempt containers left behind by a host that died."""
+    try:
+        p = subprocess.run(["docker", "image", "inspect", IMAGE], capture_output=True, timeout=30)
+    except subprocess.TimeoutExpired:
+        raise SandboxUnavailable("docker daemon not answering")
     if p.returncode != 0:
         raise SandboxUnavailable(f"sandbox image {IMAGE} not available: {p.stderr[:200]!r}")
+    q = subprocess.run(["docker", "ps", "-aq", "--filter", "name=^raman-[0-9a-f]{16}$"], capture_output=True,
+                       text=True, timeout=30)
+    for cid in q.stdout.split():
+        subprocess.run(["docker", "rm", "-f", cid], capture_output=True, timeout=30)
+
+
+def _valid_outcome(o):
+    if not (isinstance(o, list) and len(o) == 2 and o[0] in OUTCOME_TAGS):
+        return False
+    if o[0] == "ok":
+        try:
+            typed.decode(o[1])
+        except Exception:  # noqa: BLE001
+            return False
+        return True
+    return isinstance(o[1], str)
+
+
+def _attempt(code, entry, inputs, wall_timeout, per_input_timeout):
+    name = f"raman-{uuid.uuid4().hex[:16]}"
+    job = json.dumps({"code": code, "entry": entry, "inputs": inputs,
+                      "per_input_timeout": per_input_timeout}).encode()
+    proc = subprocess.Popen(_docker_cmd(name), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE)
+    try:
+        proc.stdin.write(job)
+        proc.stdin.close()
+    except BrokenPipeError:
+        pass
+    buf, err, hello_at, t0 = bytearray(), bytearray(), None, time.monotonic()
+    status = None
+    fds = [proc.stdout, proc.stderr]
+    while fds:
+        now = time.monotonic()
+        if hello_at is None and now - t0 > STARTUP_TIMEOUT:
+            status = "no_hello"
+            break
+        if hello_at is not None and now - hello_at > wall_timeout:
+            status = "timeout"
+            break
+        ready, _, _ = select.select(fds, [], [], 0.2)
+        for f in ready:
+            chunk = os.read(f.fileno(), 65536)
+            if not chunk:
+                fds.remove(f)
+                continue
+            if f is proc.stderr:
+                err += chunk[:4096 - len(err)]
+                continue
+            buf += chunk
+            if len(buf) > MAX_OUTPUT:
+                status = "too_large"
+                break
+            if hello_at is None and len(buf) >= 4:
+                n = struct.unpack(">I", buf[:4])[0]
+                if len(buf) >= 4 + n:
+                    hello_at = time.monotonic() if buf[4:4 + n] == b'{"hello":1}' else -1.0
+        if status:
+            break
+    if status:
+        # detach first: the daemon blocks on an attach stream nobody reads, and so would `docker kill`
+        for f in (proc.stdout, proc.stderr):
+            f.close()
+        proc.kill()
+        _kill(name)
+    try:
+        rc = proc.wait(timeout=30)
+    except subprocess.TimeoutExpired:
+        _kill(name)
+        proc.kill()
+        rc = proc.wait()
+    return bytes(buf), bytes(err), rc, status, hello_at
 
 
 def run(code, entry, inputs, wall_timeout=WALL_TIMEOUT, per_input_timeout=PER_INPUT_TIMEOUT):
@@ -72,33 +149,35 @@ def run(code, entry, inputs, wall_timeout=WALL_TIMEOUT, per_input_timeout=PER_IN
 
     Returns {"status": "ok", "outcomes": [...]} or {"status": <failure>, "detail": str}.
     Failure statuses: timeout, crash, protocol, load_error, too_large.
+    Raises SandboxUnavailable when the container never started (no hello frame):
+    that is never a verdict on the code. A slow start is retried once.
     """
-    name = f"raman-{uuid.uuid4().hex[:16]}"
-    job = json.dumps({"code": code, "entry": entry, "inputs": inputs,
-                      "per_input_timeout": per_input_timeout}).encode()
-    try:
-        proc = subprocess.run(_docker_cmd(name), input=job, capture_output=True,
-                              timeout=wall_timeout)
-    except subprocess.TimeoutExpired:
-        _kill(name)
+    for attempt in (1, 2):
+        out, err, rc, status, hello_at = _attempt(code, entry, inputs, wall_timeout, per_input_timeout)
+        if hello_at is not None and hello_at > 0:
+            break
+        if hello_at == -1.0:  # first frame was not hello: cannot happen without a broken runner
+            raise SandboxUnavailable("runner did not send hello first")
+        if attempt == 2 or status != "no_hello":
+            raise SandboxUnavailable(f"container did not start: {status or 'exit ' + str(rc)}: {err[:200]!r}")
+    if status == "timeout":
         return {"status": "timeout", "detail": "wall clock"}
-    check_infra(proc)
-    if len(proc.stdout) > MAX_OUTPUT:
-        return {"status": "too_large", "detail": str(len(proc.stdout))}
+    if status == "too_large":
+        return {"status": "too_large", "detail": f">{MAX_OUTPUT}"}
     try:
-        frames = parse_frames(proc.stdout)
+        frames = parse_frames(out)[1:]
     except Exception as e:  # noqa: BLE001
         return {"status": "protocol", "detail": f"frames: {e}"}
-    if frames and "fatal" in frames[0]:
-        return {"status": "load_error", "detail": frames[0]["fatal"]}
-    if proc.returncode != 0:
-        return {"status": "crash", "detail": f"exit {proc.returncode}"}
+    if frames and isinstance(frames[0], dict) and "fatal" in frames[0]:
+        return {"status": "load_error", "detail": str(frames[0]["fatal"])[:200]}
+    if rc != 0:
+        return {"status": "crash", "detail": f"exit {rc}"}
     n = len(inputs)
     if len(frames) != n + 1 or frames[-1] != {"done": n}:
         return {"status": "protocol", "detail": f"{len(frames)} frames for {n} inputs"}
     outcomes = []
     for i, fr in enumerate(frames[:-1]):
-        if set(fr) != {"i", "o"} or fr["i"] != i:
+        if not isinstance(fr, dict) or set(fr) != {"i", "o"} or fr["i"] != i or not _valid_outcome(fr["o"]):
             return {"status": "protocol", "detail": f"bad frame {i}"}
         outcomes.append(fr["o"])
     return {"status": "ok", "outcomes": outcomes}
