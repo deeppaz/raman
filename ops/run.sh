@@ -36,7 +36,7 @@ if [[ "$STAGE" == _run ]]; then
   run_corpus()   { python3 -m base.corpus all >>"$LOG" 2>&1 && python3 -m base.data tokenizer >>"$LOG" 2>&1 \
                    && python3 -m base.data shards >>"$LOG" 2>&1 \
                    && cp "$RAMAN_DATA/corpus/report.json" "$RAMAN_DATA/tokens/stats.json" "$RUNS/"; }
-  run_pretrain() { python3 -m base.pretrain --run "$PT" $RESUME >>"$LOG" 2>&1; }
+  run_pretrain() { python3 -m base.pretrain --run "$PT" --tokens "${PRETRAIN_TOKENS:-6e9}" $RESUME >>"$LOG" 2>&1; }
   run_teach()    { python3 -m base.teach --run "$PT" --init "$PT/raman0_pretrained.pt" >>"$LOG" 2>&1; }
   run_gate()     { python3 -m base.gate --ckpt "$PT/raman0_l1.pt" --split validation >>"$LOG" 2>&1; }
   case "$STAGE" in
@@ -63,8 +63,8 @@ docker info >/dev/null 2>&1 || fail "Docker not running"
 NPROC=$(nproc); FREE_GB=$(df -BG --output=avail "$HOME" | tail -1 | tr -dc 0-9)
 say "cpus=$NPROC free_disk=${FREE_GB}G"
 if [[ "$STAGE" != trial ]]; then
-  (( NPROC >= 16 )) || fail "need >= 16 vCPU, have $NPROC"
-  (( FREE_GB >= 150 )) || fail "need >= 150 GB free disk, have ${FREE_GB}G"
+  (( NPROC >= 12 )) || fail "need >= 12 vCPU, have $NPROC"
+  (( FREE_GB >= 100 )) || fail "need >= 100 GB free disk, have ${FREE_GB}G"
 fi
 
 # results repo (private, written only through the run token)
@@ -123,6 +123,6 @@ fi
 say "referee validation (hashes, 3 reruns, cheat suite)"
 python3 -m referee.run_validation > "$RUNS/referee_validation.json" 2>>"$LOG" || fail "referee validation"
 
-tmux new-session -d -s raman "PATH=$PATH RUN_STAGE=$STAGE RUN_ID=$RUN_ID RESUME=$RESUME $HERE/ops/run.sh _run"
+tmux new-session -d -s raman "PATH=$PATH PRETRAIN_TOKENS=${PRETRAIN_TOKENS:-6e9} RUN_STAGE=$STAGE RUN_ID=$RUN_ID RESUME=$RESUME $HERE/ops/run.sh _run"
 say "started in tmux session 'raman'. You can close SSH now."
 echo "  watch:  tail -f $LOG        attach: tmux attach -t raman"
