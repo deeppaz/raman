@@ -14,6 +14,7 @@ if [[ -d "$RUNS/rounds" ]]; then  # round reports, logs and per-task evals (no m
 fi
 tail -c 200000 "$RUNS/run.log" > "$DEST/run.log.tail" 2>/dev/null || true
 cp "$RESULTS/sandbox_base_digest.txt" "$DEST/" 2>/dev/null || true
+cp "$(dirname "$0")/../runs/heldout_ledger.jsonl" "$DEST/" 2>/dev/null || true  # every held-out look
 git -C "$RESULTS" add -A >/dev/null
 git -C "$RESULTS" -c user.name=raman-run -c user.email=run@raman.invalid commit -q -m "$ID sync $(date -u +%FT%TZ)" >/dev/null 2>&1 || true
 for k in 1 2 3; do git -C "$RESULTS" pull -q --rebase >/dev/null 2>&1; git -C "$RESULTS" push -q >/dev/null 2>&1 && break; sleep 10; done
