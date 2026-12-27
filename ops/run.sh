@@ -81,7 +81,8 @@ NPROC=$(nproc); FREE_GB=$(df -BG --output=avail "$HOME" | tail -1 | tr -dc 0-9)
 say "cpus=$NPROC free_disk=${FREE_GB}G"
 if [[ "$STAGE" != trial ]]; then
   (( NPROC >= 12 )) || fail "need >= 12 vCPU, have $NPROC"
-  (( FREE_GB >= 100 )) || fail "need >= 100 GB free disk, have ${FREE_GB}G"
+  MIN_GB=100; [[ "$STAGE" == rounds* ]] && MIN_GB=30   # rounds need Raman-0, tokens and 20 round models
+  (( FREE_GB >= MIN_GB )) || fail "need >= $MIN_GB GB free disk, have ${FREE_GB}G"
 fi
 
 # results repo (private, written only through the run token)
