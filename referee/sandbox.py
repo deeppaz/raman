@@ -14,7 +14,7 @@ MAX_OUTPUT = 256 * 1024
 
 def _docker_cmd(name):
     cmd = [
-        "docker", "run", "--rm", "-i", "--name", name,
+        "docker", "run", "--pull=never", "--rm", "-i", "--name", name,
         "--network", "none", "--read-only",
         "--tmpfs", "/tmp:size=16m,noexec",
         "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
@@ -45,6 +45,28 @@ def parse_frames(data):
     return frames
 
 
+class SandboxUnavailable(RuntimeError):
+    """Docker could not start the container. Never a verdict on the code."""
+
+
+INFRA_ERRORS = (b"Cannot connect to the Docker daemon", b"Is the docker daemon running", b"No such image",
+                b"Unable to find image", b"error during connect", b"docker: Error response from daemon")
+
+
+def check_infra(proc):
+    if proc.stdout:
+        return
+    if proc.returncode in (125, 126, 127) or any(e in proc.stderr for e in INFRA_ERRORS):
+        raise SandboxUnavailable(f"docker exit {proc.returncode}: {proc.stderr[:200]!r}")
+
+
+def ensure_available():
+    """Fail fast before judging anything: the daemon answers and the image exists."""
+    p = subprocess.run(["docker", "image", "inspect", IMAGE], capture_output=True, timeout=30)
+    if p.returncode != 0:
+        raise SandboxUnavailable(f"sandbox image {IMAGE} not available: {p.stderr[:200]!r}")
+
+
 def run(code, entry, inputs, wall_timeout=WALL_TIMEOUT, per_input_timeout=PER_INPUT_TIMEOUT):
     """Run candidate code on encoded inputs.
 
@@ -60,6 +82,7 @@ def run(code, entry, inputs, wall_timeout=WALL_TIMEOUT, per_input_timeout=PER_IN
     except subprocess.TimeoutExpired:
         _kill(name)
         return {"status": "timeout", "detail": "wall clock"}
+    check_infra(proc)
     if len(proc.stdout) > MAX_OUTPUT:
         return {"status": "too_large", "detail": str(len(proc.stdout))}
     try:

@@ -54,5 +54,6 @@ def judge(task, output_text, which="hidden"):
 def judge_many(pairs, workers=None, which="hidden"):
     """pairs: list of (task, output_text). Runs in parallel, one container each."""
     workers = workers or os.cpu_count() or 2
+    sandbox.ensure_available()
     with ThreadPoolExecutor(workers) as ex:
         return list(ex.map(lambda p: judge(p[0], p[1], which), pairs))

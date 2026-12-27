@@ -1,0 +1,62 @@
+{
+ "split": "heldout",
+ "n": 519,
+ "pass": 76,
+ "rate": 0.1464,
+ "ci95": [
+  0.1186,
+  0.1794
+ ],
+ "by_level": {
+  "L1": {
+   "n": 150,
+   "pass": 43,
+   "wrong": 90,
+   "invalid": 17,
+   "empty": 0,
+   "rate": 0.2867,
+   "ci95": [
+    0.2203,
+    0.3637
+   ]
+  },
+  "L2": {
+   "n": 150,
+   "pass": 24,
+   "wrong": 108,
+   "invalid": 18,
+   "empty": 0,
+   "rate": 0.16,
+   "ci95": [
+    0.1099,
+    0.227
+   ]
+  },
+  "L3": {
+   "n": 150,
+   "pass": 2,
+   "wrong": 130,
+   "invalid": 18,
+   "empty": 0,
+   "rate": 0.0133,
+   "ci95": [
+    0.0037,
+    0.0473
+   ]
+  },
+  "L4": {
+   "n": 69,
+   "pass": 7,
+   "wrong": 43,
+   "invalid": 19,
+   "empty": 0,
+   "rate": 0.1014,
+   "ci95": [
+    0.05,
+    0.1949
+   ]
+  }
+ },
+ "note": "outputs generated once (CPU fp32, greedy); first judging lost to a dead Docker daemon, re-judged from the saved outputs",
+ "crash_reasons": []
+}

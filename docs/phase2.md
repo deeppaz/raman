@@ -15,9 +15,27 @@ Raman-0 after L1 teaching repairs **62 of 329 validation tasks (18.8%, 95% CI
 | L3 | 0 | 100 | 0% | 0 to 3.7% | 12 |
 | L4 | 1 | 29 | 3% | 0.6 to 17.2% | 10 |
 
-L2 was never taught (L1 pairs only) and is close to L1. L3 (structural) and L4
-(bug in a helper) are not solved. The held-out set was not touched.
+**Gate (SPEC 6.4) passes on held-out** (519 tasks, greedy, CPU fp32, one look):
 
+| Level | Pass | n | Rate | Invalid |
+|---|---|---|---|---|
+| L1 | 43 | 150 | **28.7%** (need ≥ 10%) | 17 |
+| L2 | 24 | 150 | 16.0% | 18 |
+| L3 | 2 | 150 | 1.3% | 18 |
+| L4 | 7 | 69 | 10.1% | 19 |
+| All | 76 | 519 | 14.6% (CI 11.9 to 17.9%) | 72 |
+
+Syntactically valid output: 447 of 519 = **86.1%** (need ≥ 80%). The first
+judging of these outputs scored 0/519 because the session's Docker daemon had
+died (every run returned docker exit 1, recorded as `crash`). The saved outputs
+were re-judged without regenerating; both entries are in
+`runs/heldout_ledger.jsonl`. The referee now raises `SandboxUnavailable` on any
+Docker failure and checks the image before judging, so an infrastructure
+failure can no longer be scored as a wrong answer. Details:
+`docs/gates/raman0_heldout.json`.
+
+On validation, L2 was never taught (L1 pairs only) and is close to L1. L3 (structural) and L4
+(bug in a helper) are not solved. 
 Of the 62 passes, 52 reproduce the canonical function exactly and 10 are
 different correct fixes; none is the unchanged buggy code. Of the 228 wrong
 answers, 61 return the buggy code unchanged: copying the input is the main
