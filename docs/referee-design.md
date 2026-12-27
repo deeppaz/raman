@@ -278,7 +278,7 @@ that uses the referee:
 Section 9 is fixed and only the owner can change it. These are flagged for
 the owner now and for the Session 6 review.
 
-1. **Arm A is not a fair control. Owner decision needed.** Arm B adds
+1. **Arm A is not a fair control. Resolved 2026-12-27: owner approved A2.** Arm B adds
    gradient steps (L1 pairs plus the verified set); arm A adds none. A gain
    could come from extra L1 training alone. Proposed: control arm **A2**,
    Raman-0 fine-tuned on L1 pairs only for the same number of steps as B.

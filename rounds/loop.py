@@ -1,0 +1,356 @@
+"""Phase 3 self-training loop (SPEC section 7), arms A, A2, B, C, D.
+
+    python -m rounds.loop --run RUN_DIR --raman0 raman0_l1.pt --tokens-dir TOK [--rounds 5]
+
+Arms (same tasks, same fine-tune steps per round):
+  A   Raman-0, never trained further.
+  A2  Raman-0 fine-tuned on L1 pairs only (controls for extra gradient steps;
+      referee-design section 11.1, added with owner approval 2026-12-27).
+  B   verified loop: L1 pairs + cumulative referee-verified own attempts.
+  C   unverified loop: L1 pairs + cumulative own attempts, no referee filter,
+      matched to B's count per level (not per task, section 11.4).
+  D   taught ceiling: L1 pairs + canonical fixes for the same sampled tasks.
+
+Every fine-tune restarts from Raman-0. Each step of a round writes a marker,
+so a restart resumes at the first unfinished step; a partial attempt set is
+discarded and regenerated, never reused.
+"""
+import argparse
+import glob
+import gzip
+import hashlib
+import json
+import math
+import os
+import random
+import re
+import time
+
+import torch
+
+from base import tokenizer
+from base.finetune import finetune
+from base.gate import wilson
+from base.generate import generate
+from base.model import GPT
+from base.pretrain import Stream
+from base.teach import build_pairs, load_pool, pair
+from referee.verdict import judge_many
+
+ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+LEVELS = ["L1", "L2", "L3", "L4"]
+TRAINED_ARMS = ["A2", "B", "C", "D"]
+
+
+class Run:
+    def __init__(self, a):
+        self.a = a
+        self.dir = a.run
+        os.makedirs(self.dir, exist_ok=True)
+        self.tok = tokenizer.load(os.path.join(a.tokens_dir, "tokenizer.json"))
+        self.sp = tokenizer.ids(self.tok)
+        self.corpus = Stream(os.path.join(a.tokens_dir, "train.bin"), a.seed + 7)
+        self.pool = {t["task_id"]: t for t in load_pool(set(LEVELS))}
+        self.l1_pairs, _ = build_pairs(self.tok, [t for t in self.pool.values() if t["level"] == "L1"])
+        self.dev = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        self._models = {}
+
+    # ------------------------------------------------------------ helpers
+    def path(self, *p):
+        q = os.path.join(self.dir, *p)
+        os.makedirs(os.path.dirname(q), exist_ok=True)
+        return q
+
+    def done(self, *p):
+        return os.path.exists(self.path(*p) + ".done")
+
+    def mark(self, *p):
+        open(self.path(*p) + ".done", "w").write(time.strftime("%FT%TZ", time.gmtime()))
+
+    def log(self, **kw):
+        kw["time"] = time.strftime("%FT%TZ", time.gmtime())
+        with open(self.path("loop_log.jsonl"), "a") as f:
+            f.write(json.dumps(kw) + "\n")
+        print(json.dumps(kw), flush=True)
+
+    def model(self, ckpt):
+        if ckpt not in self._models:
+            self._models.clear()
+            ck = torch.load(ckpt, map_location=self.dev)
+            m = GPT(**ck["config"]).to(self.dev).eval()
+            m.load_state_dict(ck["model"])
+            if self.dev.type == "cuda":
+                m = m.to(torch.bfloat16)
+            self._models[ckpt] = m
+        return self._models[ckpt]
+
+    def ckpt(self, arm, r):
+        """Checkpoint an arm uses at the start of round r (its round r-1 model)."""
+        if arm == "A" or r == 1:
+            return self.a.raman0
+        return self.path(f"round_{r - 1}", arm, "model.pt")
+
+    def sample(self, ckpt, tasks, k, temperature, seed):
+        """k attempts per task. Returns list of (task, text)."""
+        m = self.model(ckpt)
+        g = torch.Generator(device=self.dev).manual_seed(seed)
+        prompts = [(t, tokenizer.encode_prompt(self.tok, t)) for t in tasks for _ in range(k)]
+        prompts.sort(key=lambda x: len(x[1]))
+        out = []
+        for i in range(0, len(prompts), self.a.gen_bsz):
+            chunk = prompts[i:i + self.a.gen_bsz]
+            room = min(self.a.max_new, m.max_len - max(len(p) for _, p in chunk))
+            gen = generate(m, [p for _, p in chunk], max(1, room), self.sp["<|end|>"], self.sp["<|pad|>"],
+                           temperature=temperature, generator=g if temperature else None)
+            out += [(t, self.tok.decode(x)) for (t, _), x in zip(chunk, gen)]
+        return out
+
+    def judge(self, pairs):
+        return judge_many(pairs, workers=self.a.judge_workers)
+
+    # ------------------------------------------------------------ steps
+    def probe(self, r):
+        """Sampled success per level with B's current model (section 11.5)."""
+        f = self.path(f"round_{r}", "probe.json")
+        if self.done(f"round_{r}", "probe"):
+            return json.load(open(f))
+        rng = random.Random(self.a.seed * 101 + r)
+        res = {}
+        for lv in LEVELS:
+            ids = sorted(i for i, t in self.pool.items() if t["level"] == lv)
+            ts = [self.pool[i] for i in rng.sample(ids, min(self.a.probe_tasks, len(ids)))]
+            att = self.sample(self.ckpt("B", r), ts, self.a.probe_k, self.a.temperature, self.a.seed * 7 + r)
+            v = self.judge(att)
+            res[lv] = sum(x["verdict"] == "pass" for x in v) / max(1, len(v))
+        json.dump(res, open(f, "w"), indent=1)
+        self.mark(f"round_{r}", "probe")
+        return res
+
+    def pick_tasks(self, r, probe):
+        """N tasks: a fixed exploration share per level, the rest by sampled success in [5%, 80%]."""
+        f = self.path(f"round_{r}", "tasks.json")
+        if self.done(f"round_{r}", "tasks"):
+            return [self.pool[i] for i in json.load(open(f))]
+        rng = random.Random(self.a.seed * 997 + r)
+        n = self.a.tasks
+        live = [lv for lv in LEVELS if 0.05 <= probe[lv] <= 0.80] or LEVELS
+        alloc = {lv: int(n * self.a.explore) for lv in LEVELS}
+        rest = n - sum(alloc.values())
+        for j, lv in enumerate(live):
+            alloc[lv] += rest // len(live) + (1 if j < rest % len(live) else 0)
+        chosen = []
+        for lv in LEVELS:
+            ids = sorted(i for i, t in self.pool.items() if t["level"] == lv)
+            chosen += rng.sample(ids, min(alloc[lv], len(ids)))
+        json.dump(chosen, open(f, "w"))
+        self.mark(f"round_{r}", "tasks")
+        self.log(round=r, step="tasks", probe=probe, alloc=alloc)
+        return [self.pool[i] for i in chosen]
+
+    def attempts(self, r, arm, tasks):
+        """k sampled attempts per task with the arm's current model, judged."""
+        f = self.path(f"round_{r}", arm, "attempts.jsonl")
+        if self.done(f"round_{r}", arm, "attempts"):
+            return [json.loads(l) for l in open(f)]
+        t0 = time.time()
+        att = self.sample(self.ckpt(arm, r), tasks, self.a.k, self.a.temperature, self.a.seed * 31 + r)
+        gen_s = time.time() - t0
+        v = self.judge(att) if arm == "B" else [{"verdict": None}] * len(att)
+        rows = [{"task_id": t["task_id"], "level": t["level"], "output": o, "verdict": x["verdict"]}
+                for (t, o), x in zip(att, v)]
+        with open(f, "w") as fh:  # written whole, then marked: a partial set is never reused
+            for row in rows:
+                fh.write(json.dumps(row) + "\n")
+        self.mark(f"round_{r}", arm, "attempts")
+        self.log(round=r, arm=arm, step="attempts", n=len(rows), gen_sec=round(gen_s),
+                 judge_sec=round(time.time() - t0 - gen_s),
+                 passed=sum(x["verdict"] == "pass" for x in rows))
+        return rows
+
+    def greedy_fail(self, r, tasks):
+        """Task ids B's current model fails with greedy decoding (to weight B's data)."""
+        f = self.path(f"round_{r}", "B", "greedy.json")
+        if self.done(f"round_{r}", "B", "greedy"):
+            return set(json.load(open(f)))
+        att = self.sample(self.ckpt("B", r), tasks, 1, 0.0, 0)
+        v = self.judge(att)
+        fail = sorted(t["task_id"] for (t, _), x in zip(att, v) if x["verdict"] != "pass")
+        json.dump(fail, open(f, "w"))
+        self.mark(f"round_{r}", "B", "greedy")
+        return set(fail)
+
+    @staticmethod
+    def norm(code):
+        return re.sub(r"\s+", " ", re.sub(r"#.*", "", code.split("<|end|>")[0])).strip()
+
+    def new_data(self, r, arm, tasks, att, greedy_fail, b_counts=None):
+        """This round's new (task_id, output, weight) rows for an arm."""
+        f = self.path(f"round_{r}", arm, "data.jsonl")
+        if self.done(f"round_{r}", arm, "data"):
+            return [json.loads(l) for l in open(f)]
+        rows = []
+        if arm == "B":
+            seen = {}
+            for x in att:
+                if x["verdict"] != "pass":
+                    continue
+                key = (x["task_id"], hashlib.sha1(self.norm(x["output"]).encode()).hexdigest())
+                if key in seen or sum(1 for k in seen if k[0] == x["task_id"]) >= self.a.cap:
+                    continue
+                seen[key] = 1
+                w = self.a.fail_weight if x["task_id"] in greedy_fail else 1.0
+                rows.append({"task_id": x["task_id"], "level": x["level"], "output": x["output"], "weight": w})
+        elif arm == "C":
+            rng = random.Random(self.a.seed * 13 + r)
+            for lv in LEVELS:
+                cand = [x for x in att if x["level"] == lv and self.norm(x["output"])]
+                uniq = list({(x["task_id"], self.norm(x["output"])): x for x in cand}.values())
+                for x in rng.sample(uniq, min(b_counts.get(lv, 0), len(uniq))):
+                    rows.append({"task_id": x["task_id"], "level": lv, "output": x["output"], "weight": 1.0})
+        elif arm == "D":
+            rows = [{"task_id": t["task_id"], "level": t["level"], "output": t["canonical"], "weight": 1.0}
+                    for t in tasks]
+        with open(f, "w") as fh:
+            for row in rows:
+                fh.write(json.dumps(row) + "\n")
+        self.mark(f"round_{r}", arm, "data")
+        return rows
+
+    def cumulative(self, r, arm):
+        rows = []
+        for q in range(1, r + 1):
+            f = self.path(f"round_{q}", arm, "data.jsonl")
+            if os.path.exists(f):
+                rows += [json.loads(l) for l in open(f)]
+        return rows
+
+    def to_pairs(self, rows):
+        pairs, weights = [], []
+        for row in rows:
+            t = self.pool[row["task_id"]]
+            p = tokenizer.encode_prompt(self.tok, t)
+            y = self.tok.encode(row["output"].split("<|end|>")[0].rstrip() + "\n").ids + [self.sp["<|end|>"]]
+            if len(p) + len(y) <= 1025:
+                pairs.append((p, y))
+                weights.append(row["weight"])
+        return pairs, weights
+
+    def train(self, r, arm, rows, steps):
+        out = self.path(f"round_{r}", arm, "model.pt")
+        if self.done(f"round_{r}", arm, "train"):
+            return out
+        self._models.clear()  # free the generation model before training
+        pairs, weights = self.to_pairs(rows)
+        pairs = self.l1_pairs + pairs
+        weights = [1.0] * len(self.l1_pairs) + weights
+        t0 = time.time()
+        logf = open(self.path(f"round_{r}", arm, "train_log.jsonl"), "w")
+        finetune(self.a.raman0, pairs, weights, steps, self.corpus, self.sp["<|pad|>"], out,
+                 bsz=self.a.bsz, seed=self.a.seed * 1009 + r,
+                 log=lambda d: (logf.write(json.dumps(d) + "\n"), logf.flush()))
+        self.mark(f"round_{r}", arm, "train")
+        self.log(round=r, arm=arm, step="train", pairs=len(pairs), steps=steps, sec=round(time.time() - t0))
+        return out
+
+    def evaluate(self, r, arm, split):
+        f = self.path(f"round_{r}", arm, f"eval_{split}.json")
+        if self.done(f"round_{r}", arm, f"eval_{split}"):
+            return json.load(open(f))
+        if arm == "A" and r > 1:  # Raman-0 never changes
+            res = json.load(open(self.path("round_1", "A", f"eval_{split}.json")))
+        else:
+            tasks = [json.load(open(p)) for p in sorted(glob.glob(os.path.join(ROOT, "tasks", "frozen", split, "*.json")))]
+            tasks = tasks[:self.a.eval_limit] if self.a.eval_limit else tasks
+            ck = self.path(f"round_{r}", arm, "model.pt") if arm != "A" else self.a.raman0
+            att = self.sample(ck, tasks, 1, 0.0, 0)
+            v = self.judge(att)
+            by = {}
+            for t, x in zip(tasks, v):
+                d = by.setdefault(t["level"], {"n": 0, "pass": 0, "wrong": 0, "invalid": 0, "empty": 0})
+                d["n"] += 1
+                d[x["verdict"]] += 1
+            for d in by.values():
+                d["rate"] = round(d["pass"] / d["n"], 4)
+                d["ci95"] = wilson(d["pass"], d["n"])
+            k = sum(x["verdict"] == "pass" for x in v)
+            res = {"round": r, "arm": arm, "split": split, "n": len(tasks), "pass": k,
+                   "rate": round(k / max(1, len(tasks)), 4), "by_level": dict(sorted(by.items())),
+                   "per_task": {t["task_id"]: x["verdict"] for t, x in zip(tasks, v)}}
+            if split != "validation":
+                os.makedirs(os.path.join(ROOT, "runs"), exist_ok=True)
+                with open(os.path.join(ROOT, "runs", "heldout_ledger.jsonl"), "a") as fh:
+                    fh.write(json.dumps({"time": time.time(), "reason": f"loop round {r} arm {arm}",
+                                         **{k: res[k] for k in ("split", "n", "pass", "rate")}}) + "\n")
+        json.dump(res, open(f, "w"), indent=1)
+        self.mark(f"round_{r}", arm, f"eval_{split}")
+        return res
+
+    # ------------------------------------------------------------ one round
+    def round(self, r):
+        if self.done(f"round_{r}", "round"):
+            return
+        t0 = time.time()
+        probe = self.probe(r)
+        tasks = self.pick_tasks(r, probe)
+        att_b = self.attempts(r, "B", tasks)
+        att_c = self.attempts(r, "C", tasks)
+        gfail = self.greedy_fail(r, tasks)
+        new_b = self.new_data(r, "B", tasks, att_b, gfail)
+        b_counts = {lv: sum(x["level"] == lv for x in new_b) for lv in LEVELS}
+        self.new_data(r, "C", tasks, att_c, gfail, b_counts)
+        self.new_data(r, "D", tasks, [], gfail)
+        cum = {arm: self.cumulative(r, arm) for arm in ("B", "C", "D")}
+        cum["A2"] = []
+        # one step budget for every trained arm, set by B's data (section 7: same compute)
+        steps = math.ceil(self.a.epochs * (len(self.l1_pairs) + len(cum["B"])) / self.a.bsz / (1 - 0.15))
+        steps = min(steps, self.a.max_steps) if self.a.max_steps else steps
+        for arm in TRAINED_ARMS:
+            self.train(r, arm, cum[arm], steps)
+        splits = ["validation"] + (["heldout", "heldout_ops"] if self.a.heldout else [])
+        report = {"round": r, "probe": probe, "tasks": len(tasks), "steps": steps,
+                  "data": {arm: len(cum[arm]) for arm in cum}, "new_B_by_level": b_counts,
+                  "attempt_pass_B": round(sum(x["verdict"] == "pass" for x in att_b) / max(1, len(att_b)), 4),
+                  "eval": {}}
+        for arm in ["A"] + TRAINED_ARMS:
+            for sp in splits:
+                e = self.evaluate(r, arm, sp)
+                report["eval"].setdefault(arm, {})[sp] = {k: e[k] for k in ("n", "pass", "rate", "by_level")}
+        report["sec"] = round(time.time() - t0)
+        json.dump(report, open(self.path(f"round_{r}", "report.json"), "w"), indent=1)
+        self.mark(f"round_{r}", "round")
+        self.log(round=r, step="round_done", sec=report["sec"],
+                 val={arm: report["eval"][arm]["validation"]["rate"] for arm in report["eval"]})
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--run", required=True)
+    ap.add_argument("--raman0", required=True)
+    ap.add_argument("--tokens-dir", required=True)
+    ap.add_argument("--rounds", type=int, default=5)
+    ap.add_argument("--tasks", type=int, default=2000)
+    ap.add_argument("--k", type=int, default=16)
+    ap.add_argument("--temperature", type=float, default=0.8)
+    ap.add_argument("--probe-tasks", type=int, default=50)
+    ap.add_argument("--probe-k", type=int, default=4)
+    ap.add_argument("--explore", type=float, default=0.10)
+    ap.add_argument("--cap", type=int, default=4)
+    ap.add_argument("--fail-weight", type=float, default=2.0)
+    ap.add_argument("--epochs", type=float, default=3.0)
+    ap.add_argument("--bsz", type=int, default=16)
+    ap.add_argument("--max-steps", type=int)
+    ap.add_argument("--gen-bsz", type=int, default=64)
+    ap.add_argument("--max-new", type=int, default=512)
+    ap.add_argument("--judge-workers", type=int)
+    ap.add_argument("--eval-limit", type=int)
+    ap.add_argument("--heldout", action="store_true", help="also evaluate held-out sets (counted in the ledger)")
+    ap.add_argument("--seed", type=int, default=1)
+    a = ap.parse_args()
+    run = Run(a)
+    json.dump(vars(a), open(run.path("loop_config.json"), "w"), indent=1)
+    for r in range(1, a.rounds + 1):
+        run.round(r)
+
+
+if __name__ == "__main__":
+    main()

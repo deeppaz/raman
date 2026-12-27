@@ -2,7 +2,7 @@
 
 Project name: **Raman** (Kurdish: "thought"). Repo: `deeppaz/raman`.
 Owner: Samurai (deeppaz)
-Status: Session 4b done (Raman-0: 18.8% validation repair rate, docs/phase2.md). Next: Session 5.
+Status: Session 5 done (loop with arms A, A2, B, C, D; smoke tests pass; docs/phase3-impl.md). Next: Session 6 review.
 Next: Session 4a.
 Written: 2026-12-01 (v2: from-scratch base first, no pretrained model)
 Revised: 2026-12-07 (v3: Phase 0 results folded in, long runs move to a
@@ -291,6 +291,8 @@ verified set.
 ### Arms (same compute budget, same tasks)
 
 - **A. Raman-0:** no self-training.
+- **A2. Extra-steps control:** Raman-0 fine-tuned on L1 pairs only, same
+  steps as B (added with owner approval, 2026-12-27; section 9 unchanged).
 - **B. Verified loop:** the loop above.
 - **C. Unverified loop:** identical, but trains on attempts **without** the
   referee filter (random sample, same dataset size). Isolates the referee.
