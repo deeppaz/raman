@@ -29,8 +29,8 @@ fail() { say "FAILED: $*"; echo "$*" > "$RUNS/FAILED"; "$HERE/ops/sync.sh" "$RUN
 
 # ---------------------------------------------------------------- internal: the detached stage
 if [[ "$STAGE" == _run ]]; then
-  STAGE="$RUN_STAGE"; cd "$HERE"
-  ( while sleep 1800; do "$HERE/ops/sync.sh" "$RUNS" "$RESULTS" || true; done ) &
+  STAGE="$RUN_STAGE"; cd "$HERE"; export PYTHONWARNINGS=ignore
+  ( while sleep 1800; do "$HERE/ops/sync.sh" "$RUNS" "$RESULTS" >>"$LOG" 2>&1 || true; done ) &
   SYNC=$!
   PT="$RAMAN_DATA/runs/pretrain"; mkdir -p "$PT"; ln -sfn "$PT" "$RUNS/pretrain"
   run_corpus()   { python3 -m base.corpus all >>"$LOG" 2>&1 && python3 -m base.data tokenizer >>"$LOG" 2>&1 \
@@ -48,8 +48,10 @@ if [[ "$STAGE" == _run ]]; then
   esac && status=DONE || status=FAILED
   kill $SYNC 2>/dev/null || true
   date -u +%FT%TZ > "$RUNS/$status"
-  "$HERE/ops/sync.sh" "$RUNS" "$RESULTS" final || true
-  say "$status"
+  if "$HERE/ops/sync.sh" "$RUNS" "$RESULTS" final >>"$LOG" 2>&1; then uploaded=1; else uploaded=0; echo "checkpoint upload failed; instance kept running so nothing is lost" > "$RUNS/UPLOAD_FAILED"; "$HERE/ops/sync.sh" "$RUNS" "$RESULTS" >>"$LOG" 2>&1 || true; fi
+  say "$status (uploaded=$uploaded)"
+  # stop only when every checkpoint is safely on the release, or nothing was trained
+  if [[ "${SELF_STOP:-1}" == 1 && $uploaded == 1 ]]; then "$HERE/ops/selfstop.sh" >>"$LOG" 2>&1 || true; fi
   exit 0
 fi
 
@@ -105,6 +107,8 @@ json.dump({"stage": stage, "run_id": run_id, "resume": bool(resume), "start": ti
 PY
 
 if [[ "$STAGE" == trial ]]; then
+  say "trial: checkpoint upload to raman-runs releases"
+  python3 "$HERE/ops/upload.py" "$RUN_ID" "$RUNS/RUN.json" >>"$LOG" 2>&1 || fail "cannot upload release assets to raman-runs"
   say "trial: referee check on 40 frozen tasks"
   python3 - >>"$LOG" 2>&1 <<'PY' || fail "referee trial"
 import glob, json, time
@@ -120,9 +124,12 @@ PY
   exit 0
 fi
 
+say "checking checkpoint upload to raman-runs releases"
+python3 "$HERE/ops/upload.py" "$RUN_ID" "$RUNS/RUN.json" >>"$LOG" 2>&1 || fail "cannot upload release assets to raman-runs (token needs Contents: read and write)"
+
 say "referee validation (hashes, 3 reruns, cheat suite)"
 python3 -m referee.run_validation > "$RUNS/referee_validation.json" 2>>"$LOG" || fail "referee validation"
 
-tmux new-session -d -s raman "PATH=$PATH PRETRAIN_TOKENS=${PRETRAIN_TOKENS:-6e9} RUN_STAGE=$STAGE RUN_ID=$RUN_ID RESUME=$RESUME $HERE/ops/run.sh _run"
+tmux new-session -d -s raman "PATH=$PATH SELF_STOP=${SELF_STOP:-1} PRETRAIN_TOKENS=${PRETRAIN_TOKENS:-6e9} RUN_STAGE=$STAGE RUN_ID=$RUN_ID RESUME=$RESUME $HERE/ops/run.sh _run"
 say "started in tmux session 'raman'. You can close SSH now."
 echo "  watch:  tail -f $LOG        attach: tmux attach -t raman"

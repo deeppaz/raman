@@ -15,18 +15,8 @@ git -C "$RESULTS" add -A >/dev/null
 git -C "$RESULTS" -c user.name=raman-run -c user.email=run@raman.invalid commit -q -m "$ID sync $(date -u +%FT%TZ)" >/dev/null 2>&1 || true
 for k in 1 2 3; do git -C "$RESULTS" pull -q --rebase >/dev/null 2>&1; git -C "$RESULTS" push -q >/dev/null 2>&1 && break; sleep 10; done
 
-# checkpoints -> one release per run; skip files already uploaded
-API=https://api.github.com/repos/deeppaz/raman-runs
-H=(-H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json")
-CK=( "$RUNS"/pretrain/ckpt/milestone_*.pt "$RUNS"/pretrain/*.pt )
+# checkpoints and the tokenizer -> release assets (ops/upload.py verifies each one)
+CK=( "$RUNS"/pretrain/ckpt/milestone_*.pt "$RUNS"/pretrain/*.pt "${RAMAN_DATA:-$HOME/raman-data}"/tokens/tokenizer.json )
 if [[ -n "$FINAL" ]]; then LAST=$(ls -t "$RUNS"/pretrain/ckpt/step_*.pt 2>/dev/null | head -1); [[ -n "$LAST" ]] && CK+=( "$LAST" ); fi
 (( ${#CK[@]} )) || exit 0
-REL=$(curl -sf "${H[@]}" "$API/releases/tags/$ID" | python3 -c "import json,sys;print(json.load(sys.stdin)['id'])" 2>/dev/null) || \
-REL=$(curl -sf "${H[@]}" -X POST "$API/releases" -d "{\"tag_name\":\"$ID\",\"name\":\"$ID\",\"target_commitish\":\"main\"}" \
-      | python3 -c "import json,sys;print(json.load(sys.stdin)['id'])" 2>/dev/null) || { echo "release upload skipped"; exit 0; }
-HAVE=$(curl -sf "${H[@]}" "$API/releases/$REL/assets?per_page=100" | python3 -c "import json,sys;print(' '.join(a['name'] for a in json.load(sys.stdin)))" 2>/dev/null)
-for f in "${CK[@]}"; do
-  n="$(basename "$f")"; [[ " $HAVE " == *" $n "* ]] && continue
-  curl -sf "${H[@]}" -H "Content-Type: application/octet-stream" --data-binary @"$f" \
-    "https://uploads.github.com/repos/deeppaz/raman-runs/releases/$REL/assets?name=$n" >/dev/null && echo "uploaded $n"
-done
+python3 "$(dirname "$0")/upload.py" "$ID" "${CK[@]}"
