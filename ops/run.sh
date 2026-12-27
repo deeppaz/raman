@@ -39,7 +39,14 @@ if [[ "$STAGE" == _run ]]; then
   run_pretrain() { python3 -m base.pretrain --run "$PT" --tokens "${PRETRAIN_TOKENS:-6e9}" $RESUME >>"$LOG" 2>&1; }
   run_teach()    { python3 -m base.teach --run "$PT" --init "$PT/raman0_pretrained.pt" >>"$LOG" 2>&1; }
   run_gate()     { python3 -m base.gate --ckpt "$PT/raman0_l1.pt" --split validation >>"$LOG" 2>&1; }
+  R0="$RAMAN_DATA/raman0"
+  fetch_raman0() { mkdir -p "$R0"; [[ -f "$R0/raman0_l1.pt" && -f "$R0/tokenizer.json" && -f "$R0/train.bin" ]] && return 0
+                   python3 "$HERE/ops/fetch_release.py" "${RAMAN0_RELEASE:-raman0-v1}" "$R0" raman0_l1.pt tokenizer.json train.bin >>"$LOG" 2>&1; }
+  run_loop()     { fetch_raman0 && python3 -m rounds.loop --run "$RUNS/rounds" --raman0 "$R0/raman0_l1.pt" --tokens-dir "$R0" \
+                   --judge-workers "$(nproc)" $LOOP_ARGS >>"$LOG" 2>&1; }
   case "$STAGE" in
+    rounds-preflight) LOOP_ARGS="--rounds 1 --tasks 200 --k 16 --max-steps 50 ${LOOP_EXTRA:-}" run_loop ;;
+    rounds)   LOOP_ARGS="--rounds ${ROUNDS:-5} --heldout ${LOOP_EXTRA:-}" run_loop ;;
     corpus)   run_corpus ;;
     pretrain) run_pretrain ;;
     teach-l1) run_teach ;;
@@ -56,7 +63,7 @@ if [[ "$STAGE" == _run ]]; then
 fi
 
 # ---------------------------------------------------------------- preflight
-case "$STAGE" in trial|corpus|pretrain|teach-l1|gate|base) ;; *) echo "unknown stage $STAGE"; exit 2;; esac
+case "$STAGE" in trial|corpus|pretrain|teach-l1|gate|base|rounds-preflight|rounds) ;; *) echo "unknown stage $STAGE"; exit 2;; esac
 [[ -n "${GH_TOKEN:-}" ]] || { echo "GH_TOKEN is not set"; exit 2; }
 say "stage=$STAGE run=$RUN_ID"
 command -v tmux >/dev/null || sudo apt-get install -y -q tmux >>"$LOG" 2>&1 || fail "tmux missing"
@@ -130,6 +137,6 @@ python3 "$HERE/ops/upload.py" "$RUN_ID" "$RUNS/RUN.json" >>"$LOG" 2>&1 || fail "
 say "referee validation (hashes, 3 reruns, cheat suite)"
 python3 -m referee.run_validation > "$RUNS/referee_validation.json" 2>>"$LOG" || fail "referee validation"
 
-tmux new-session -d -s raman "PATH=$PATH SELF_STOP=${SELF_STOP:-1} PRETRAIN_TOKENS=${PRETRAIN_TOKENS:-6e9} RUN_STAGE=$STAGE RUN_ID=$RUN_ID RESUME=$RESUME $HERE/ops/run.sh _run"
+tmux new-session -d -s raman "PATH=$PATH ROUNDS=${ROUNDS:-5} LOOP_EXTRA='${LOOP_EXTRA:-}' SELF_STOP=${SELF_STOP:-1} PRETRAIN_TOKENS=${PRETRAIN_TOKENS:-6e9} RUN_STAGE=$STAGE RUN_ID=$RUN_ID RESUME=$RESUME $HERE/ops/run.sh _run"
 say "started in tmux session 'raman'. You can close SSH now."
 echo "  watch:  tail -f $LOG        attach: tmux attach -t raman"

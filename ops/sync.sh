@@ -9,6 +9,9 @@ shopt -s nullglob
 for f in "$RUNS"/*.json "$RUNS"/*.jsonl "$RUNS"/DONE "$RUNS"/FAILED "$RUNS"/pretrain/*.json "$RUNS"/pretrain/*.jsonl; do
   [[ -f "$f" && $(stat -c %s "$f") -lt 50000000 ]] && cp "$f" "$DEST/"
 done
+if [[ -d "$RUNS/rounds" ]]; then  # round reports, logs and per-task evals (no model files)
+  (cd "$RUNS" && find rounds -name '*.json' -o -name '*.jsonl' -size -50M | grep -v attempts.jsonl | tar cf - -T - 2>/dev/null) | (cd "$DEST" && tar xf -)
+fi
 tail -c 200000 "$RUNS/run.log" > "$DEST/run.log.tail" 2>/dev/null || true
 cp "$RESULTS/sandbox_base_digest.txt" "$DEST/" 2>/dev/null || true
 git -C "$RESULTS" add -A >/dev/null
@@ -16,7 +19,7 @@ git -C "$RESULTS" -c user.name=raman-run -c user.email=run@raman.invalid commit 
 for k in 1 2 3; do git -C "$RESULTS" pull -q --rebase >/dev/null 2>&1; git -C "$RESULTS" push -q >/dev/null 2>&1 && break; sleep 10; done
 
 # checkpoints and the tokenizer -> release assets (ops/upload.py verifies each one)
-CK=( "$RUNS"/pretrain/ckpt/milestone_*.pt "$RUNS"/pretrain/*.pt "${RAMAN_DATA:-$HOME/raman-data}"/tokens/tokenizer.json )
+CK=( "$RUNS"/rounds/round_*/*/model.pt "$RUNS"/pretrain/ckpt/milestone_*.pt "$RUNS"/pretrain/*.pt "${RAMAN_DATA:-$HOME/raman-data}"/tokens/tokenizer.json )
 if [[ -n "$FINAL" ]]; then LAST=$(ls -t "$RUNS"/pretrain/ckpt/step_*.pt 2>/dev/null | head -1); [[ -n "$LAST" ]] && CK+=( "$LAST" ); fi
 (( ${#CK[@]} )) || exit 0
 python3 "$(dirname "$0")/upload.py" "$ID" "${CK[@]}"
