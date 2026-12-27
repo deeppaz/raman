@@ -141,7 +141,7 @@ PY
 fi
 
 say "checking checkpoint upload to raman-runs releases"
-python3 "$HERE/ops/upload.py" "$RUN_ID" "$RUNS/RUN.json" >>"$LOG" 2>&1 || fail "cannot upload release assets to raman-runs (token needs Contents: read and write)"
+python3 "$HERE/ops/upload.py" "$RUN_ID" "$RUNS/RUN.json" >>"$LOG" 2>&1 || fail "cannot upload release assets to raman-runs (see the upload: line above in run.log)"
 
 say "referee validation (hashes, 3 reruns, cheat suite)"
 python3 -m referee.run_validation > "$RUNS/referee_validation.json" 2>>"$LOG" || fail "referee validation"

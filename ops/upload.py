@@ -40,7 +40,7 @@ def release(run_id):
     if st == 200:
         return body
     st, body = call("POST", f"{API}/releases", json.dumps(
-        {"tag_name": run_id, "name": run_id, "target_commitish": "main", "draft": False}).encode())
+        {"tag_name": run_id, "name": run_id, "draft": False}).encode())
     if st != 201:
         raise SystemExit(f"upload: cannot create release {run_id}: HTTP {st} {body}")
     return body
