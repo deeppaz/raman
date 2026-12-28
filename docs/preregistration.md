@@ -73,7 +73,9 @@ Consequences, fixed now:
 
 - Nothing else changes: same run, same round-1 data, same arms, step budget,
   analyses and thresholds of sections 2 and 3 and of SPEC section 9.
-- The run resumes from its saved state (`ops/run.sh rounds --resume` with
+- The run resumes from its saved state (on another machine, `ops/restore_run.py`
+  first rebuilds it from raman-runs and checks Raman-0_T's sha256 against the
+  ledger; tested 2026-12-28: no step re-run, no held-out look) (`ops/run.sh rounds --resume` with
   `LOOP_EXTRA='--gate-waiver docs/preregistration.md#deviation-1'`). Arm A's
   held-out evaluation is reused, not repeated: no extra held-out look.
 - `report.json` of round 1 records the gate numbers and `waived_by`.

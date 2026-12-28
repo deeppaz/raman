@@ -89,6 +89,12 @@ fi
 # results repo (private, written only through the run token)
 [[ -d "$RESULTS/.git" ]] || git clone -q --depth 1 https://github.com/deeppaz/raman-runs "$RESULTS" \
   || fail "cannot clone deeppaz/raman-runs (does it exist, does the token allow it?)"
+# a resumed rounds run whose state lives only in raman-runs (another machine): rebuild it here
+if [[ -n "$RESUME" && "$STAGE" == rounds* && ! -f "$RUNS/rounds/loop_config.json" && -d "$RESULTS/$RUN_ID/rounds" ]]; then
+  say "restoring $RUN_ID from raman-runs"
+  python3 "$HERE/ops/restore_run.py" "$RESULTS/$RUN_ID" "$RUNS" "$RUN_ID" >>"$LOG" 2>&1 || fail "restore $RUN_ID"
+  tail -3 "$LOG"
+fi
 
 # python 3.13 in its own venv (the VM's system Python is too old for the pins)
 VENV="$HOME/raman-venv"
