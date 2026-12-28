@@ -50,3 +50,34 @@ but not A2, the report says claim 2 is not supported in spirit.
 Every round, each verified attempt of B is re-run on the task's audit inputs.
 Attempts that fail the audit are dropped from B's data. If more than 2% of
 verified attempts fail the audit, the run stops (referee design).
+
+## Deviation 1: Raman-0 gate waived (written 2026-12-28, before any round result was seen)
+
+Run `20261228-0922-rounds` stopped at the round-1 gate (section 1). Arm A
+(`raman0_T.pt`, sha256 `82fbfc28...`) on held-out: L1 20/150 = 13.3% (needs
+≥ 10%, passed), valid output 397/519 = 76.5% (needs ≥ 80%, **failed**).
+Validation for the same checkpoint: valid 84.8%, all 15.2%.
+
+What had been seen when this was decided: the gate numbers above, arm A's
+validation and held-out evaluations, and round 1's attempt counts (B: 3,876
+verified of 24,416, audit failures 8 = 0.21%). **No evaluation of arms A2, B,
+C or D had been run**; no comparison in SPEC section 9 had been looked at.
+
+Decision (owner, 2026-12-28): continue the same run with the gate waived. The
+gate exists to stop a run whose Raman-0 cannot produce usable attempts. Round 1
+already shows it can (3,876 verified attempts, audit well under 2%). The
+shortfall (76.5% vs 80%) comes from teaching on half the seeds (M4), and
+raising it would mean a new Raman-0 and a second held-out look at it.
+
+Consequences, fixed now:
+
+- Nothing else changes: same run, same round-1 data, same arms, step budget,
+  analyses and thresholds of sections 2 and 3 and of SPEC section 9.
+- The run resumes from its saved state (`ops/run.sh rounds --resume` with
+  `LOOP_EXTRA='--gate-waiver docs/preregistration.md#deviation-1'`). Arm A's
+  held-out evaluation is reused, not repeated: no extra held-out look.
+- `report.json` of round 1 records the gate numbers and `waived_by`.
+- Every result from this run is reported with this deviation stated next to
+  it. Because arm A and every trained arm start from the same Raman-0, the
+  waiver does not favour any arm; it does limit how far results transfer to
+  a stronger base.

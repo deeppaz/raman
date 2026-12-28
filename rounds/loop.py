@@ -41,7 +41,7 @@ from tasks import split as frozen_split
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 AUDIT_STOP = 0.02  # referee-design: stop if more than 2% of verified attempts fail the audit inputs
 # settings that may change on a resume without changing results
-RESUME_FREE = {"judge_workers", "gen_bsz", "rounds"}
+RESUME_FREE = {"judge_workers", "gen_bsz", "rounds", "gate_waiver"}
 LEVELS = ["L1", "L2", "L3", "L4"]
 TRAINED_ARMS = ["A2", "B", "C", "D"]
 
@@ -360,8 +360,13 @@ class Run:
                                                                                  "valid_rate", "sibling_free")}
                 if arm == "A" and r == 1 and sp == "heldout" and not self.a.no_gate:  # SPEC 6.4 gate for the T-taught Raman-0
                     l1 = e["by_level"].get("L1", {}).get("rate", 0)
-                    if l1 < 0.10 or e["valid_rate"] < 0.80:
+                    gate = {"l1": l1, "valid_rate": e["valid_rate"], "passed": l1 >= 0.10 and e["valid_rate"] >= 0.80}
+                    if not gate["passed"] and self.a.gate_waiver:  # a documented deviation, never silent
+                        gate["waived_by"] = self.a.gate_waiver
+                        self.log(round=r, step="gate_waived", **gate)
+                    elif not gate["passed"]:
                         raise SystemExit(f"Raman-0 gate failed: held-out L1 {l1}, valid {e['valid_rate']}")
+                    report["gate"] = gate
         report["sec"] = round(time.time() - t0)
         json.dump(report, open(self.path(f"round_{r}", "report.json"), "w"), indent=1)
         self.mark(f"round_{r}", "round")
@@ -392,6 +397,7 @@ def main():
     ap.add_argument("--eval-limit", type=int)
     ap.add_argument("--heldout", action="store_true", help="also evaluate held-out sets (counted in the ledger)")
     ap.add_argument("--seed", type=int, default=1)
+    ap.add_argument("--gate-waiver", default="", help="deviation record (doc#anchor) that lets a failed round-1 gate continue; logged in report.json")
     ap.add_argument("--no-gate", action="store_true", help="smoke tests only: skip the round-1 Raman-0 gate")
     a = ap.parse_args()
     frozen_split.verify(os.path.join(ROOT, "tasks", "frozen"))  # m2: evaluation sets are the frozen ones

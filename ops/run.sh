@@ -34,6 +34,7 @@ fail() { say "FAILED: $*"; echo "$*" > "$RUNS/FAILED"; "$HERE/ops/sync.sh" "$RUN
 # ---------------------------------------------------------------- internal: the detached stage
 if [[ "$STAGE" == _run ]]; then
   STAGE="$RUN_STAGE"; cd "$HERE"; export PYTHONWARNINGS=ignore
+  rm -f "$RUNS/FAILED" "$RUNS/DONE" "$RESULTS/$RUN_ID/FAILED" "$RESULTS/$RUN_ID/DONE"  # a resumed run starts unmarked
   ( while sleep 1800; do "$HERE/ops/sync.sh" "$RUNS" "$RESULTS" >>"$LOG" 2>&1 || true; done ) &
   SYNC=$!
   PT="$RAMAN_DATA/runs/pretrain"; mkdir -p "$PT"; ln -sfn "$PT" "$RUNS/pretrain"
