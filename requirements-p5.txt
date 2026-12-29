@@ -2,4 +2,4 @@
 # because vLLM pins its own torch.
 vllm==0.36.0
 transformers==5.27.1
-numpy==2.5.3
+numpy==2.4.6  # vLLM 0.36 needs numba 0.65, which needs numpy < 2.5
