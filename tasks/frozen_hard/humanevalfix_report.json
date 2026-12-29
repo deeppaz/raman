@@ -1,0 +1,17 @@
+{
+ "source_rows": 164,
+ "kept": 124,
+ "kept_by_level": {
+  "humanevalfix": 124
+ },
+ "dropped": {
+  "no literal test calls": 3,
+  "too few usable inputs": 36,
+  "oracle disagrees with an example (any-order answers or parse)": 1
+ },
+ "sha256": "1e461bc3309e113bf38111c798bd7250ea74c0a976427871cf2ce68b2e514d75",
+ "content_sha256": "8ac1eef23f747e60400008e53af7752e03216a58f139662bc758e0c8d4120527",
+ "by_kind": {
+  "humanevalfix/logic": 124
+ }
+}

@@ -13,3 +13,12 @@ functions derived from these sources, mutated by the rules in `tasks/mutate.py`:
 
 The pretraining corpus (permissively licensed Python from PyPI, see
 `docs/phase2.md`) is not included in this repository.
+
+Exam 2 (`tasks/frozen_hard/`), converted to referee tasks by `tasks/hard_tier.py`:
+
+- **DebugBench**, Python subset, thunlp/DebugBench. Apache-2.0. Tian et al.,
+  "DebugBench: Evaluating Debugging Capability of Large Language Models" (2024).
+  Problems originate from LeetCode. https://github.com/thunlp/DebugBench
+- **HumanEvalPack / HumanEvalFix**, Python, bigcode-project/octopack. MIT
+  License, Copyright (c) 2023 Muennighoff. Built on OpenAI HumanEval (MIT).
+  https://github.com/bigcode-project/octopack

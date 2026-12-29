@@ -1,0 +1,28 @@
+{
+ "source_rows": 1414,
+ "kept": 811,
+ "kept_by_level": {
+  "hard": 283,
+  "medium": 336,
+  "easy": 192
+ },
+ "dropped": {
+  "linked or tree types": 136,
+  "examples do not parse": 84,
+  "more than one public method": 98,
+  "not a single Solution class": 51,
+  "too few usable inputs": 178,
+  "bug not detected by the inputs": 1,
+  "oracle disagrees with an example (any-order answers or parse)": 55
+ },
+ "sha256": "f665ad4fd5dd9fe209c03963bd5348670b7737f3238648fa2a37abc6051c7692",
+ "content_sha256": "050da0a12d9286eb6b9e366c5b78a9b0a99c9f3f9f8a727e373c7a0b669c740d",
+ "by_kind": {
+  "easy/logic": 107,
+  "easy/syntax": 85,
+  "hard/logic": 74,
+  "hard/syntax": 209,
+  "medium/logic": 135,
+  "medium/syntax": 201
+ }
+}
