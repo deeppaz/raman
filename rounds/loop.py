@@ -26,8 +26,13 @@ import random
 import re
 import time
 
+import subprocess
+import sys
+import tempfile
+
 import torch
 
+from base import hf
 from base import tokenizer
 from base.finetune import finetune
 from base.gate import wilson
@@ -43,6 +48,15 @@ AUDIT_STOP = 0.02  # referee-design: stop if more than 2% of verified attempts f
 # settings that may change on a resume without changing results
 RESUME_FREE = {"judge_workers", "gen_bsz", "rounds", "gate_waiver"}
 LEVELS = ["L1", "L2", "L3", "L4"]
+HARD_SPLITS = ["hard_debugbench", "hard_humanevalfix"]
+
+
+def load_split(split):
+    """Frozen evaluation tasks: Exam 1 sets (tasks/frozen/<split>/) or Exam 2 (tasks/frozen_hard/)."""
+    if split.startswith("hard_"):
+        f = os.path.join(ROOT, "tasks", "frozen_hard", split[len("hard_"):] + ".jsonl.gz")
+        return [json.loads(l) for l in gzip.open(f, "rt")]
+    return [json.load(open(p)) for p in sorted(glob.glob(os.path.join(ROOT, "tasks", "frozen", split, "*.json")))]
 TRAINED_ARMS = ["A2", "B", "C", "D"]
 
 
@@ -51,17 +65,46 @@ class Run:
         self.a = a
         self.dir = a.run
         os.makedirs(self.dir, exist_ok=True)
-        self.tok = tokenizer.load(os.path.join(a.tokens_dir, "tokenizer.json"))
-        self.sp = tokenizer.ids(self.tok)
-        self.corpus = Stream(os.path.join(a.tokens_dir, "train.bin"), a.seed + 7)
+        self.hf = a.backend == "hf"  # Phase 5: a pretrained Hugging Face model (base/hf.py)
+        self.model_file = "model" if self.hf else "model.pt"
         # M4: rounds draw only from half R; Raman-0 was taught L1 pairs from half T only
         self.pool = {t["task_id"]: t for t in load_pool(set(LEVELS), "R")}
-        self.l1_pairs, _ = build_pairs(self.tok, load_pool({"L1"}, "T"))
+        if self.hf:
+            self.l1_rows = [{"task": t, "code": t["canonical"], "weight": 1.0} for t in load_pool({"L1"}, "T")]
+            self.l1_pairs = self.l1_rows  # only its length is used outside train()
+        else:
+            self.tok = tokenizer.load(os.path.join(a.tokens_dir, "tokenizer.json"))
+            self.sp = tokenizer.ids(self.tok)
+            self.corpus = Stream(os.path.join(a.tokens_dir, "train.bin"), a.seed + 7)
+            self.l1_pairs, _ = build_pairs(self.tok, load_pool({"L1"}, "T"))
         self.siblings = {k: set(v["sibling_task_ids"]) for k, v in
                          json.load(open(os.path.join(ROOT, "tasks", "eval_siblings.json"))).items() if k != "sha256"}
         self.run_id = os.path.basename(os.path.dirname(os.path.abspath(self.dir)))
         self.dev = torch.device("cuda" if torch.cuda.is_available() else "cpu")
         self._models = {}
+        self._prefetch = {}  # (round, arm, split) -> greedy outputs sampled in one hf call
+
+    def prefetch(self, r, arm, splits):
+        """hf backend: one sampling process for all of an arm's pending evaluations (loading
+        the model once instead of once per split). Held-out looks are logged before it."""
+        if not self.hf or (arm == "A" and r > 1):
+            return
+        todo = [sp for sp in splits if not self.done(f"round_{r}", arm, f"eval_{sp}")]
+        if not todo:
+            return
+        ck = self.path(f"round_{r}", arm, self.model_file) if arm != "A" else self.a.raman0
+        sets = {sp: (load_split(sp)[:self.a.eval_limit] if self.a.eval_limit else load_split(sp)) for sp in todo}
+        sha = self.ckpt_sha(ck)
+        for sp in todo:
+            if sp != "validation":
+                self.ledger({"run_id": self.run_id, "reason": f"loop round {r} arm {arm}", "split": sp,
+                             "ckpt_sha256": sha, "n": len(sets[sp]), "event": "start"})
+        allt = [t for sp in todo for t in sets[sp]]
+        att = self.sample(ck, allt, 1, 0.0, 0)
+        i = 0
+        for sp in todo:
+            self._prefetch[(r, arm, sp)] = att[i:i + len(sets[sp])]
+            i += len(sets[sp])
 
     # ------------------------------------------------------------ helpers
     def path(self, *p):
@@ -96,10 +139,39 @@ class Run:
         """Checkpoint an arm uses at the start of round r (its round r-1 model)."""
         if arm == "A" or r == 1:
             return self.a.raman0
-        return self.path(f"round_{r - 1}", arm, "model.pt")
+        return self.path(f"round_{r - 1}", arm, self.model_file)
+
+    @staticmethod
+    def ckpt_sha(ck):
+        """sha256 of a checkpoint file, or of a Hugging Face model directory's weights."""
+        h = hashlib.sha256()
+        files = [ck] if os.path.isfile(ck) else sorted(glob.glob(os.path.join(ck, "*.safetensors")))
+        for p in files:
+            with open(p, "rb") as f:
+                for b in iter(lambda: f.read(1 << 20), b""):
+                    h.update(b)
+        return h.hexdigest()
+
+    def hf_run(self, *args):
+        """One base.hf step in its own process (the GPU is free again when it exits)."""
+        cmd = [sys.executable, "-m", "base.hf", *map(str, args)]
+        p = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
+        if p.returncode:
+            raise RuntimeError(f"base.hf {args[0]} failed:\n{p.stderr[-3000:]}")
+        return p.stdout
 
     def sample(self, ckpt, tasks, k, temperature, seed):
         """k attempts per task. Returns list of (task, text)."""
+        if self.hf:
+            with tempfile.TemporaryDirectory(dir=self.dir) as d:
+                with open(os.path.join(d, "tasks.jsonl"), "w") as f:
+                    for t in tasks:
+                        f.write(json.dumps(t) + "\n")
+                self.hf_run("sample", "--model", ckpt, "--tasks", os.path.join(d, "tasks.jsonl"),
+                            "--out", os.path.join(d, "out.jsonl"), "--k", k, "--temperature", temperature,
+                            "--seed", seed, "--max-new", self.a.max_new)
+                res = [json.loads(l) for l in open(os.path.join(d, "out.jsonl"))]
+            return [(t, hf.extract_code(x)) for t, xs in zip(tasks, res) for x in xs]
         m = self.model(ckpt)
         g = torch.Generator(device=self.dev).manual_seed(seed)
         prompts = [(t, tokenizer.encode_prompt(self.tok, t)) for t in tasks for _ in range(k)]
@@ -259,8 +331,23 @@ class Run:
         return pairs, weights
 
     def train(self, r, arm, rows, steps):
-        out = self.path(f"round_{r}", arm, "model.pt")
+        out = self.path(f"round_{r}", arm, self.model_file)
         if self.done(f"round_{r}", arm, "train"):
+            return out
+        if self.hf:
+            t0 = time.time()
+            data = self.path(f"round_{r}", arm, "train_data.jsonl")
+            with open(data, "w") as f:
+                for row in self.l1_rows + [{"task": self.pool[x["task_id"]], "code": x["output"], "weight": x["weight"]}
+                                           for x in rows]:
+                    f.write(json.dumps(row) + "\n")
+            self.hf_run("train", "--init", self.a.raman0, "--data", data, "--steps", steps, "--out", out,
+                        "--bsz", self.a.bsz, "--lr", self.a.lr, "--seed", self.a.seed * 1009 + r,
+                        "--log", self.path(f"round_{r}", arm, "train_log.jsonl"))
+            os.remove(data)  # rebuilt from data.jsonl files if ever needed
+            self.mark(f"round_{r}", arm, "train")
+            self.log(round=r, arm=arm, step="train", pairs=len(self.l1_rows) + len(rows), steps=steps,
+                     sec=round(time.time() - t0))
             return out
         self._models.clear()  # free the generation model before training
         pairs, weights = self.to_pairs(rows)
@@ -279,17 +366,18 @@ class Run:
         f = self.path(f"round_{r}", arm, f"eval_{split}.json")
         if self.done(f"round_{r}", arm, f"eval_{split}"):
             return json.load(open(f))
-        if arm == "A" and r > 1:  # Raman-0 never changes
-            res = json.load(open(self.path("round_1", "A", f"eval_{split}.json")))
+        if arm == "A" and r > 1 and os.path.exists(self.path("round_1", "A", f"eval_{split}.json")):
+            res = json.load(open(self.path("round_1", "A", f"eval_{split}.json")))  # Raman-0 never changes
         else:
-            tasks = [json.load(open(p)) for p in sorted(glob.glob(os.path.join(ROOT, "tasks", "frozen", split, "*.json")))]
+            tasks = load_split(split)
             tasks = tasks[:self.a.eval_limit] if self.a.eval_limit else tasks
-            ck = self.path(f"round_{r}", arm, "model.pt") if arm != "A" else self.a.raman0
+            ck = self.path(f"round_{r}", arm, self.model_file) if arm != "A" else self.a.raman0
             entry = {"run_id": self.run_id, "reason": f"loop round {r} arm {arm}", "split": split,
-                     "ckpt_sha256": hashlib.sha256(open(ck, "rb").read()).hexdigest(), "n": len(tasks)}
-            if split != "validation":  # m3: the look is recorded before it happens
+                     "ckpt_sha256": self.ckpt_sha(ck), "n": len(tasks)}
+            pre = self._prefetch.pop((r, arm, split), None)
+            if split != "validation" and pre is None:  # m3: the look is recorded before it happens
                 self.ledger({**entry, "event": "start"})
-            att = self.sample(ck, tasks, 1, 0.0, 0)
+            att = pre if pre is not None else self.sample(ck, tasks, 1, 0.0, 0)
             v = self.judge(att)
             with gzip.open(self.path(f"round_{r}", arm, f"eval_{split}_outputs.jsonl.gz"), "wt") as fh:  # M2
                 for t, (_, o), x in zip(tasks, att, v):
@@ -348,12 +436,15 @@ class Run:
         for arm in TRAINED_ARMS:
             self.train(r, arm, cum[arm], steps)
         splits = ["validation"] + (["heldout", "heldout_ops"] if self.a.heldout else [])
+        if self.a.hard and r == self.a.rounds:  # Exam 2, once, after the last round (A is round 0)
+            splits += HARD_SPLITS
         report = {"round": r, "probe": probe, "tasks": len(tasks), "steps": steps,
                   "data": {arm: len(cum[arm]) for arm in cum}, "new_B_by_level": b_counts,
                   "attempt_pass_B": round(sum(x["verdict"] == "pass" for x in att_b) / max(1, len(att_b)), 4),
                   "audit_B": json.load(open(self.path(f"round_{r}", "B", "audit.json"))),
                   "eval": {}}
         for arm in ["A"] + TRAINED_ARMS:
+            self.prefetch(r, arm, splits)
             for sp in splits:
                 e = self.evaluate(r, arm, sp)
                 report["eval"].setdefault(arm, {})[sp] = {k: e.get(k) for k in ("n", "pass", "rate", "by_level",
@@ -378,7 +469,10 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--run", required=True)
     ap.add_argument("--raman0", required=True)
-    ap.add_argument("--tokens-dir", required=True)
+    ap.add_argument("--tokens-dir", help="Raman backend only: tokenizer and corpus")
+    ap.add_argument("--backend", choices=["raman", "hf"], default="raman")
+    ap.add_argument("--lr", type=float, default=1e-5, help="hf backend fine-tune learning rate")
+    ap.add_argument("--hard", action="store_true", help="Exam 2 (tasks/frozen_hard) after the last round")
     ap.add_argument("--rounds", type=int, default=5)
     ap.add_argument("--tasks", type=int, default=2000)
     ap.add_argument("--k", type=int, default=16)
