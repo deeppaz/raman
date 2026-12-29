@@ -2,8 +2,7 @@
 
 Project name: **Raman** (Kurdish: "thought"). Repo: `deeppaz/raman`.
 Owner: Samurai (deeppaz)
-Status: Session 7a done (review fixes, seed halves, pre-registration; docs/review-response.md). Next: rounds-preflight on a rented VM, then 7b.
-Next: Session 4a.
+Status: complete. Session 7b ran 5 rounds; claim 2 rejected for this setup (docs/phase3-results.md).
 Written: 2026-12-01 (v2: from-scratch base first, no pretrained model)
 Revised: 2026-12-07 (v3: Phase 0 results folded in, long runs move to a
 rented cloud GPU, sessions 4 and 7 split into launch and collect)
