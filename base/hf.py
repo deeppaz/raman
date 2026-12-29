@@ -102,6 +102,8 @@ def train(init, pairs, weights, steps, out, bsz=16, micro=2, lr=1e-5, seed=1, ma
         if e:
             enc.append(e)
             w.append(x)
+    if len(enc) < 0.9 * len(pairs):  # the chat template or the length cap dropped too many pairs
+        raise SystemExit(f"only {len(enc)} of {len(pairs)} training pairs encoded; check the chat template")
     dev = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     model = AutoModelForCausalLM.from_pretrained(init, dtype=torch.float32).to(dev)
     getattr(model, "activation_checkpointing_enable", model.gradient_checkpointing_enable)()
