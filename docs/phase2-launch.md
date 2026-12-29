@@ -77,3 +77,28 @@ Same paste, other stages:
 2. `./ops/run.sh rounds`: the 5 rounds. Resume with `./ops/run.sh rounds --resume`
    (continues the same run). Self-stop is still unverified on Vast VMs until
    the preflight shows it worked.
+
+## Phase 5 (pretrained 1.5B specialist, docs/phase5-design.md)
+
+Rent one **RTX 4090 48 GB** VM (Ubuntu 22.04 VM template), **≥ 12 vCPU,
+disk ≥ 120 GB** (set the disk slider before renting). Then:
+
+```
+export GH_TOKEN=<token>
+git -c credential.helper='!f(){ echo username=x-access-token; echo "password=$GH_TOKEN"; }; f' \
+    clone --depth 1 https://github.com/deeppaz/raman && cd raman && ./ops/run.sh p5-smoke
+```
+
+`p5-smoke` (about 20 minutes, own ledger, machine stays on) checks the whole
+pipeline on the real model: download, Raman-P0 teaching (0.1 epoch), one tiny
+round with every arm and both exams. When run.log shows `DONE`, start the run
+on the same machine:
+
+```
+./ops/run.sh p5
+```
+
+`p5` downloads the 7B reference, teaches Raman-P0 (3 epochs), evaluates the
+untaught 1.5B and the 7B, runs 3 rounds with both exams, writes
+`rounds/analysis.json`, syncs results to raman-runs and stops the machine.
+Model weights stay on the VM disk (3 GB each; not uploaded).

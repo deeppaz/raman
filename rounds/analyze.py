@@ -7,6 +7,7 @@ tasks (the same task resampled for both arms) for every difference.
 """
 import argparse
 import glob
+import gzip
 import json
 import os
 import random
@@ -42,11 +43,73 @@ def paired(a, b, ids, boot, seed=0):
             "b_rate": round(sum(b[i] == "pass" for i in ids) / n, 4)}
 
 
+def paired_cluster(a, b, ids, cluster, boot, seed=0):
+    """Like paired(), but resamples whole clusters (DebugBench: one problem carries several
+    bugs), so tasks from the same problem are not counted as independent."""
+    if not ids:
+        return None
+    groups = {}
+    for i in ids:
+        groups.setdefault(cluster[i], []).append((b[i] == "pass") - (a[i] == "pass"))
+    g = list(groups.values())
+    rng = random.Random(seed)
+    reps = []
+    for _ in range(boot):
+        pick = [g[rng.randrange(len(g))] for _ in range(len(g))]
+        reps.append(sum(map(sum, pick)) / sum(map(len, pick)))
+    reps.sort()
+    n = len(ids)
+    return {"diff": round(sum(map(sum, g)) / n, 4), "ci95": [round(reps[int(0.025 * boot)], 4),
+            round(reps[int(0.975 * boot) - 1], 4)], "n": n, "clusters": len(g),
+            "a_rate": round(sum(a[i] == "pass" for i in ids) / n, 4),
+            "b_rate": round(sum(b[i] == "pass" for i in ids) / n, 4)}
+
+
+def hard_tier(rounds_dir, last, boot, reference_dirs):
+    """Exam 2 (Phase 5): B vs A per set and per kind, every arm's rate, and references."""
+    out = {}
+    for split in ("hard_debugbench", "hard_humanevalfix"):
+        f = os.path.join(ROOT, "tasks", "frozen_hard", split[5:] + ".jsonl.gz")
+        if not os.path.exists(f):
+            continue
+        tasks = {t["task_id"]: t for t in (json.loads(l) for l in gzip.open(f, "rt"))}
+        kind = {i: f"{t['level']}/{'syntax' if t['error'].startswith('loading') else 'logic'}" for i, t in tasks.items()}
+        cluster = {i: t["slug"] for i, t in tasks.items()}
+        ev = {arm: load(rounds_dir, last, arm, split) for arm in ARMS}
+        if not (ev["A"] and ev["B"]):
+            continue
+        ids = sorted(ev["A"])
+        res = {"rates": {arm: round(sum(v[i] == "pass" for i in ids) / len(ids), 4) for arm, v in ev.items() if v}}
+        res["B_vs_A"] = paired_cluster(ev["A"], ev["B"], ids, cluster, boot, 11)
+        res["D_vs_A"] = paired_cluster(ev["A"], ev["D"], ids, cluster, boot, 12) if ev.get("D") else None
+        res["B_vs_A_by_kind"] = {k: paired_cluster(ev["A"], ev["B"], [i for i in ids if kind[i] == k], cluster, boot, 13)
+                                 for k in sorted(set(kind[i] for i in ids))}
+        for name, d in reference_dirs.items():
+            fr = os.path.join(d, f"eval_{split}.json")
+            if os.path.exists(fr):
+                pt = json.load(open(fr))["per_task"]
+                common = [i for i in ids if i in pt]
+                res.setdefault("reference", {})[name] = {
+                    "n": len(common), "rate": round(sum(pt[i] == "pass" for i in common) / max(1, len(common)), 4),
+                    "B_minus_ref": paired_cluster(pt, ev["B"], common, cluster, boot, 14)}
+        if split == "hard_debugbench" and "ref-7b" in reference_dirs:  # pre-registration P5 section 3.4
+            fr = os.path.join(reference_dirs["ref-7b"], f"eval_{split}.json")
+            if os.path.exists(fr):
+                pt = json.load(open(fr))["per_task"]
+                logic = [i for i in ids if i in pt and kind[i].endswith("/logic")]
+                c = paired_cluster(pt, ev["B"], logic, cluster, boot, 16)
+                res["specialist_claim"] = {"B_minus_7b_logic": c, "margin": -0.05,
+                                           "holds": bool(c and c["ci95"][0] > -0.05)}
+        out[split] = res
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("rounds_dir")
     ap.add_argument("--boot", type=int, default=10000)
     ap.add_argument("--out")
+    ap.add_argument("--reference", action="append", default=[], help="NAME=DIR of a rounds.p5 eval (Phase 5)")
     a = ap.parse_args()
     lv = level_of()
     sib = json.load(open(os.path.join(ROOT, "tasks", "eval_siblings.json")))
@@ -97,6 +160,16 @@ def main():
     ops = {arm: load(a.rounds_dir, last, arm, "heldout_ops") for arm in ARMS}
     if ops.get("A") and ops.get("B"):
         res["heldout_ops_B_vs_A"] = paired(ops["A"], ops["B"], sorted(ops["A"]), a.boot, 6)
+    refs = dict(x.split("=", 1) for x in a.reference)
+    hard = hard_tier(a.rounds_dir, last, a.boot, refs)
+    if hard:
+        res["exam2"] = hard
+    for name, d in refs.items():  # Exam 1 held-out L2-L4 for references, same ids as claim 2
+        fr = os.path.join(d, "eval_heldout.json")
+        if os.path.exists(fr) and ev.get("B"):
+            pt = json.load(open(fr))["per_task"]
+            prim = [i for i in sorted(ev["B"]) if lv[i] in PRIMARY and i in pt]
+            res.setdefault("reference_exam1", {})[name] = paired(pt, ev["B"], prim, a.boot, 15)
     out = a.out or os.path.join(a.rounds_dir, "analysis.json")
     json.dump(res, open(out, "w"), indent=1)
     print(json.dumps({k: res.get(k) for k in ("last", "claim2_holds", "claim2_clean_on_sibling_free",

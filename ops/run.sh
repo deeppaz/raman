@@ -6,6 +6,7 @@
 #       clone --depth 1 -b session-4a https://github.com/deeppaz/raman && cd raman && ./ops/run.sh base
 #
 # Stages: trial | corpus | pretrain | teach-l1 | gate | base (= corpus, pretrain, teach-l1, gate)
+#         rounds-preflight | rounds (Phase 3) | p5-smoke | p5 (Phase 5, docs/phase5-design.md)
 # Add --resume to continue a stage from its last checkpoint.
 #
 # The token lives only in this shell's environment (git reads it through the
@@ -53,7 +54,36 @@ if [[ "$STAGE" == _run ]]; then
                    --seed-half T --out raman0_T.pt >>"$LOG" 2>&1; }
   run_loop()     { fetch_raman0 && teach_T && python3 -m rounds.loop --run "$RUNS/rounds" --raman0 "$RUNS/teach_T/raman0_T.pt" --tokens-dir "$R0" \
                    --judge-workers "$(nproc)" $LOOP_ARGS >>"$LOG" 2>&1; }
+  # Phase 5: pretrained Qwen2.5-Coder (base/hf.py), own venv; models download on the VM
+  HFM="$RAMAN_DATA/hf"; P5="$RUNS/p5"
+  fetch_hf()     { mkdir -p "$HFM" "$P5"; python3 - "$HFM" "$P5/models.json" "$@" >>"$LOG" 2>&1 <<'PY'
+import json, os, sys
+from huggingface_hub import HfApi, snapshot_download
+root, rec, names = sys.argv[1], sys.argv[2], sys.argv[3:]
+info = json.load(open(rec)) if os.path.exists(rec) else {}
+for m in names:  # pinned to the revision seen first, so a resume never mixes versions
+    rev = info.get(m) or HfApi().model_info(m).sha
+    snapshot_download(m, revision=rev, local_dir=os.path.join(root, m.split("/")[1]),
+                      allow_patterns=["*.json", "*.safetensors", "*.txt", "*.model", "*.jinja"])
+    info[m] = rev
+    print(f"model {m} @ {rev}")
+json.dump(info, open(rec, "w"), indent=1)
+PY
+}
+  p5_teach()     { [[ -f "$P5/p0/config.json" ]] || python3 -m rounds.p5 teach --base "$HFM/Qwen2.5-Coder-1.5B-Instruct" --out "$P5/p0" ${P5_TEACH:-} >>"$LOG" 2>&1; }
+  p5_eval()      { [[ -f "$P5/$2/eval_${3##*,}.json" ]] || python3 -m rounds.p5 eval --model "$1" --name "$2" --splits "$3" --out "$P5/$2" --run-id "$RUN_ID" --judge-workers "$(nproc)" >>"$LOG" 2>&1; }
+  p5_loop()      { python3 -m rounds.loop --backend hf --run "$RUNS/rounds" --raman0 "$P5/p0" --judge-workers "$(nproc)" $LOOP_ARGS >>"$LOG" 2>&1; }
+  ALL="validation,heldout,heldout_ops,hard_debugbench,hard_humanevalfix"
   case "$STAGE" in
+    p5-smoke) export RAMAN_LEDGER="$RUNS/smoke_ledger.jsonl"  # a smoke test never counts as a held-out look
+              fetch_hf Qwen/Qwen2.5-Coder-1.5B-Instruct && P5_TEACH="--epochs 0.1" p5_teach \
+              && LOOP_ARGS="--rounds 1 --tasks 40 --k 4 --max-steps 10 --eval-limit 30 --heldout --hard --no-gate" p5_loop ;;
+    p5)       fetch_hf Qwen/Qwen2.5-Coder-1.5B-Instruct Qwen/Qwen2.5-Coder-7B-Instruct && p5_teach \
+              && p5_eval "$HFM/Qwen2.5-Coder-1.5B-Instruct" base-1.5b "$ALL" \
+              && p5_eval "$HFM/Qwen2.5-Coder-7B-Instruct" ref-7b "$ALL" \
+              && LOOP_ARGS="--rounds ${P5_ROUNDS:-3} --max-new 768 --heldout --hard ${LOOP_EXTRA:-}" p5_loop \
+              && python3 -m rounds.analyze "$RUNS/rounds" --reference base-1.5b="$P5/base-1.5b" \
+                 --reference ref-7b="$P5/ref-7b" --out "$RUNS/rounds/analysis.json" >>"$LOG" 2>&1 ;;
     rounds-preflight) LOOP_ARGS="--rounds 1 --tasks 200 --k 16 --max-steps 50 ${LOOP_EXTRA:-}" run_loop ;;
     rounds)   LOOP_ARGS="--rounds ${ROUNDS:-5} --heldout ${LOOP_EXTRA:-}" run_loop ;;
     corpus)   run_corpus ;;
@@ -72,7 +102,7 @@ if [[ "$STAGE" == _run ]]; then
 fi
 
 # ---------------------------------------------------------------- preflight
-case "$STAGE" in trial|corpus|pretrain|teach-l1|gate|base|rounds-preflight|rounds) ;; *) echo "unknown stage $STAGE"; exit 2;; esac
+case "$STAGE" in trial|corpus|pretrain|teach-l1|gate|base|rounds-preflight|rounds|p5-smoke|p5) ;; *) echo "unknown stage $STAGE"; exit 2;; esac
 [[ -n "${GH_TOKEN:-}" ]] || { echo "GH_TOKEN is not set"; exit 2; }
 say "stage=$STAGE run=$RUN_ID"
 command -v tmux >/dev/null || sudo apt-get install -y -q tmux >>"$LOG" 2>&1 || fail "tmux missing"
@@ -83,6 +113,7 @@ say "cpus=$NPROC free_disk=${FREE_GB}G"
 if [[ "$STAGE" != trial ]]; then
   (( NPROC >= 12 )) || fail "need >= 12 vCPU, have $NPROC"
   MIN_GB=100; [[ "$STAGE" == rounds* ]] && MIN_GB=30   # rounds need Raman-0, tokens and 20 round models
+  [[ "$STAGE" == p5* ]] && MIN_GB=80   # 1.5B and 7B models, Raman-P0, two rounds of arm models, vLLM venv
   (( FREE_GB >= MIN_GB )) || fail "need >= $MIN_GB GB free disk, have ${FREE_GB}G"
 fi
 
@@ -97,14 +128,15 @@ if [[ -n "$RESUME" && "$STAGE" == rounds* && ! -f "$RUNS/rounds/loop_config.json
 fi
 
 # python 3.13 in its own venv (the VM's system Python is too old for the pins)
-VENV="$HOME/raman-venv"
+VENV="$HOME/raman-venv"; REQ="$HERE/requirements.txt"
+[[ "$STAGE" == p5* ]] && { VENV="$HOME/raman-venv-p5"; REQ="$HERE/requirements-p5.txt"; }  # vLLM pins its own torch
 if [[ ! -x "$VENV/bin/python3" ]]; then
   command -v uv >/dev/null || { curl -LsSf https://astral.sh/uv/install.sh | sh >>"$LOG" 2>&1; export PATH="$HOME/.local/bin:$PATH"; }
   command -v uv >/dev/null || fail "uv install"
   uv venv -q --python 3.13 "$VENV" >>"$LOG" 2>&1 || fail "python 3.13 venv"
 fi
 export PATH="$VENV/bin:$HOME/.local/bin:$PATH"
-uv pip install -q --python "$VENV/bin/python3" -r "$HERE/requirements.txt" >>"$LOG" 2>&1 || fail "pip install"
+uv pip install -q --python "$VENV/bin/python3" -r "$REQ" >>"$LOG" 2>&1 || fail "pip install"
 python3 -c "import torch; assert torch.cuda.is_available()" || fail "torch sees no GPU"
 
 # sandbox image: base pinned by digest, trust on first use, recorded in raman-runs
@@ -153,6 +185,7 @@ python3 "$HERE/ops/upload.py" "$RUN_ID" "$RUNS/RUN.json" >>"$LOG" 2>&1 || fail "
 say "referee validation (hashes, 3 reruns, cheat suite)"
 python3 -m referee.run_validation > "$RUNS/referee_validation.json" 2>>"$LOG" || fail "referee validation"
 
-tmux new-session -d -s raman "PATH=$PATH ROUNDS=${ROUNDS:-5} LOOP_EXTRA='${LOOP_EXTRA:-}' SELF_STOP=${SELF_STOP:-1} PRETRAIN_TOKENS=${PRETRAIN_TOKENS:-6e9} RUN_STAGE=$STAGE RUN_ID=$RUN_ID RESUME=$RESUME $HERE/ops/run.sh _run"
+[[ "$STAGE" == p5-smoke ]] && SELF_STOP=${SELF_STOP:-0}  # the full p5 run follows on the same machine
+tmux new-session -d -s raman "PATH=$PATH ROUNDS=${ROUNDS:-5} P5_ROUNDS=${P5_ROUNDS:-3} LOOP_EXTRA='${LOOP_EXTRA:-}' SELF_STOP=${SELF_STOP:-1} PRETRAIN_TOKENS=${PRETRAIN_TOKENS:-6e9} RUN_STAGE=$STAGE RUN_ID=$RUN_ID RESUME=$RESUME $HERE/ops/run.sh _run"
 say "started in tmux session 'raman'. You can close SSH now."
 echo "  watch:  tail -f $LOG        attach: tmux attach -t raman"

@@ -10,8 +10,9 @@ shopt -s nullglob
 for f in "$RUNS"/*.json "$RUNS"/*.jsonl "$RUNS"/DONE "$RUNS"/FAILED "$RUNS"/pretrain/*.json "$RUNS"/pretrain/*.jsonl; do
   [[ -f "$f" && $(stat -c %s "$f") -lt 50000000 ]] && cp "$f" "$DEST/"
 done
-if [[ -d "$RUNS/rounds" || -d "$RUNS/teach_T" ]]; then  # round reports, logs and per-task evals (no model files)
-  (cd "$RUNS" && find rounds teach_T \( -name '*.json' -o -name '*.jsonl' -o -name '*.jsonl.gz' \) -size -50M 2>/dev/null | tar cf - -T - 2>/dev/null) | (cd "$DEST" && tar xf -)
+if [[ -d "$RUNS/rounds" || -d "$RUNS/teach_T" || -d "$RUNS/p5" ]]; then  # reports, logs, per-task evals (no model files)
+  (cd "$RUNS" && find rounds teach_T p5 \( -name '*.json' -o -name '*.jsonl' -o -name '*.jsonl.gz' \) \
+     -not -path '*/model/*' -not -path '*/p0/*' -not -name 'train_data.jsonl' -size -50M 2>/dev/null | tar cf - -T - 2>/dev/null) | (cd "$DEST" && tar xf -)
 fi
 tail -c 200000 "$RUNS/run.log" > "$DEST/run.log.tail" 2>/dev/null || true
 cp "$RESULTS/sandbox_base_digest.txt" "$DEST/" 2>/dev/null || true

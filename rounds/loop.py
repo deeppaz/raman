@@ -458,6 +458,10 @@ class Run:
                     elif not gate["passed"]:
                         raise SystemExit(f"Raman-0 gate failed: held-out L1 {l1}, valid {e['valid_rate']}")
                     report["gate"] = gate
+        if self.hf and r > 1:  # Phase 5: 3 GB per model; round r-1 models are no longer read
+            import shutil
+            for arm in TRAINED_ARMS:
+                shutil.rmtree(self.path(f"round_{r - 1}", arm, self.model_file), ignore_errors=True)
         report["sec"] = round(time.time() - t0)
         json.dump(report, open(self.path(f"round_{r}", "report.json"), "w"), indent=1)
         self.mark(f"round_{r}", "round")

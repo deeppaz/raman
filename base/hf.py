@@ -91,7 +91,7 @@ def encode_pair(tok, task, code, max_len):
     return ids, [0] * len(p) + [1] * (len(ids) - len(p))
 
 
-def train(init, pairs, weights, steps, out, bsz=16, micro=4, lr=1e-5, seed=1, max_len=2048, log=print):
+def train(init, pairs, weights, steps, out, bsz=16, micro=2, lr=1e-5, seed=1, max_len=2048, log=print):
     """pairs: list of (task, code). Full fine-tune from `init`, saved to `out`."""
     import torch
     from transformers import AutoModelForCausalLM, AutoTokenizer
@@ -168,7 +168,7 @@ def main():
     t.add_argument("--steps", type=int, required=True)
     t.add_argument("--out", required=True)
     t.add_argument("--bsz", type=int, default=16)
-    t.add_argument("--micro", type=int, default=4)
+    t.add_argument("--micro", type=int, default=2)  # 151k-token vocab: logits dominate memory
     t.add_argument("--lr", type=float, default=1e-5)
     t.add_argument("--seed", type=int, default=1)
     t.add_argument("--log")

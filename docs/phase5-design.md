@@ -57,8 +57,8 @@ This answers "how far is the 1.5B specialist from a 5x larger generalist".
 
 ## 4. Compute and cost
 
-- One RTX 4090 48 GB VM on Vast (no A100 is offered with the VM template the
-  sandbox needs; the 48 GB card fits a full bf16 fine-tune of 1.5B).
+- One RTX 4090 48 GB VM on Vast, disk 120 GB (no A100 is offered with the VM
+  template the sandbox needs; the 48 GB card fits a full fine-tune of 1.5B).
 - Sampling with vLLM; training with the model unloaded from vLLM first.
 - Design: 3 rounds, 2,000 tasks × 16 attempts per round (no trimming).
 - Estimate: trial 0.5 h, rounds 8 to 10 h, Exam 2 and reference 1 h; at
