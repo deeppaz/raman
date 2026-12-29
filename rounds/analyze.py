@@ -110,6 +110,7 @@ def main():
     ap.add_argument("--boot", type=int, default=10000)
     ap.add_argument("--out")
     ap.add_argument("--reference", action="append", default=[], help="NAME=DIR of a rounds.p5 eval (Phase 5)")
+    ap.add_argument("--phase6", action="store_true", help="classify the pre-registered Phase 6 outcome")
     a = ap.parse_args()
     lv = level_of()
     sib = json.load(open(os.path.join(ROOT, "tasks", "eval_siblings.json")))
@@ -170,6 +171,15 @@ def main():
             pt = json.load(open(fr))["per_task"]
             prim = [i for i in sorted(ev["B"]) if lv[i] in PRIMARY and i in pt]
             res.setdefault("reference_exam1", {})[name] = paired(pt, ev["B"], prim, a.boot, 15)
+    if a.phase6:  # docs/preregistration-phase6.md: the outcome is computed here, not chosen afterwards
+        gain = res.get("claim2_holds", False)
+        keep = {}
+        for sp in ("hard_debugbench", "hard_humanevalfix"):
+            c = (((res.get("exam2") or {}).get(sp) or {}).get("reference") or {}).get("base-1.5b", {}).get("B_minus_ref")
+            keep[sp] = bool(c and c["ci95"][0] > -0.05)
+        no_loss = all(keep.values()) and len(keep) == 2
+        res["phase6"] = {"gain_holds": gain, "no_loss_vs_untaught_base": keep,
+                         "outcome": 1 if gain and no_loss else (3 if no_loss else 2)}
     out = a.out or os.path.join(a.rounds_dir, "analysis.json")
     json.dump(res, open(out, "w"), indent=1)
     print(json.dumps({k: res.get(k) for k in ("last", "claim2_holds", "claim2_clean_on_sibling_free",

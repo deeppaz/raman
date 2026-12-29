@@ -91,8 +91,10 @@ def encode_pair(tok, task, code, max_len):
     return ids, [0] * len(p) + [1] * (len(ids) - len(p))
 
 
-def train(init, pairs, weights, steps, out, bsz=16, micro=2, lr=1e-5, seed=1, max_len=2048, log=print):
-    """pairs: list of (task, code). Full fine-tune from `init`, saved to `out`."""
+def train(init, pairs, weights, steps, out, bsz=16, micro=2, lr=1e-5, seed=1, max_len=2048, log=print, lora=0):
+    """pairs: list of (task, code). Full fine-tune from `init` (lora=0), or a LoRA of rank
+    `lora` on every linear layer, merged back after training; either way `out` is a plain
+    model directory, so sampling and the next fine-tune load it the same way."""
     import torch
     from transformers import AutoModelForCausalLM, AutoTokenizer
     tok = AutoTokenizer.from_pretrained(init)
@@ -108,8 +110,14 @@ def train(init, pairs, weights, steps, out, bsz=16, micro=2, lr=1e-5, seed=1, ma
     model = AutoModelForCausalLM.from_pretrained(init, dtype=torch.float32).to(dev)
     getattr(model, "activation_checkpointing_enable", model.gradient_checkpointing_enable)()
     model.config.use_cache = False
-    opt = torch.optim.AdamW(model.parameters(), lr=lr, betas=(0.9, 0.95), weight_decay=0.0,
-                            fused=dev.type == "cuda")
+    if lora:  # Phase 6: frozen base, trainable low-rank adapters (fp32) on all linear layers
+        from peft import LoraConfig, get_peft_model
+        model.enable_input_require_grads()  # gradient checkpointing with a frozen embedding
+        model = get_peft_model(model, LoraConfig(r=lora, lora_alpha=2 * lora, lora_dropout=0.05,
+                                                 target_modules="all-linear", task_type="CAUSAL_LM"))
+        log({"lora_rank": lora, "trainable": sum(p.numel() for p in model.parameters() if p.requires_grad)})
+    params = [p for p in model.parameters() if p.requires_grad]
+    opt = torch.optim.AdamW(params, lr=lr, betas=(0.9, 0.95), weight_decay=0.0, fused=dev.type == "cuda")
     warm = max(1, steps // 30)
     sched = torch.optim.lr_scheduler.LambdaLR(
         opt, lambda s: min(1.0, (s + 1) / warm) * 0.5 * (1 + math.cos(math.pi * min(1.0, s / max(1, steps)))))
@@ -135,13 +143,15 @@ def train(init, pairs, weights, steps, out, bsz=16, micro=2, lr=1e-5, seed=1, ma
                 raise SystemExit(f"non-finite loss at step {step}")
             loss.backward()
             total += loss.item()
-        torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+        torch.nn.utils.clip_grad_norm_(params, 1.0)
         opt.step()
         sched.step()
         opt.zero_grad(set_to_none=True)
         if step % 25 == 0 or step == steps - 1:
             log({"step": step, "loss": round(total, 4), "lr": sched.get_last_lr()[0], "sec": round(time.time() - t0)})
     tmp = out + ".tmp"
+    if lora:
+        model = model.merge_and_unload()
     model.config.use_cache = True
     model.to(torch.bfloat16).save_pretrained(tmp, max_shard_size="1900MB")  # each shard fits a release asset
     tok.save_pretrained(tmp)
@@ -174,6 +184,7 @@ def main():
     t.add_argument("--lr", type=float, default=1e-5)
     t.add_argument("--seed", type=int, default=1)
     t.add_argument("--log")
+    t.add_argument("--lora", type=int, default=0, help="LoRA rank; 0 = full fine-tune")
     a = ap.parse_args()
     if a.cmd == "sample":
         tasks = [json.loads(l) for l in open(a.tasks)]
@@ -187,7 +198,7 @@ def main():
         logf = open(a.log, "w") if a.log else sys.stdout
         n = train(a.init, [(r["task"], r["code"]) for r in rows], [r["weight"] for r in rows], a.steps, a.out,
                   a.bsz, a.micro, a.lr, a.seed,
-                  log=lambda d: (logf.write(json.dumps(d) + "\n"), logf.flush()))
+                  log=lambda d: (logf.write(json.dumps(d) + "\n"), logf.flush()), lora=a.lora)
         print(json.dumps({"trained_pairs": n}))
 
 

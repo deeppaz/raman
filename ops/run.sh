@@ -84,6 +84,14 @@ PY
               && LOOP_ARGS="--rounds ${P5_ROUNDS:-3} --max-new 768 --heldout --hard ${LOOP_EXTRA:-}" p5_loop \
               && python3 -m rounds.analyze "$RUNS/rounds" --reference base-1.5b="$P5/base-1.5b" \
                  --reference ref-7b="$P5/ref-7b" --out "$RUNS/rounds/analysis.json" >>"$LOG" 2>&1 ;;
+    p6)       # Phase 6: Phase 5 with LoRA (docs/preregistration-phase6.md); references reused from Phase 5
+              REF=$(ls -d "$RAMAN_DATA"/runs/*-p5/p5 "$RESULTS"/*-p5/p5 2>/dev/null | head -1)  # this VM, else raman-runs
+              [[ -f "$REF/ref-7b/eval_hard_debugbench.json" && -f "$REF/base-1.5b/eval_hard_debugbench.json" ]] \
+                || { echo "Phase 5 reference evaluations not found" >>"$LOG"; false; } \
+              && fetch_hf Qwen/Qwen2.5-Coder-1.5B-Instruct && P5_TEACH="--lora 16 --lr 2e-4" p5_teach \
+              && LOOP_ARGS="--rounds ${P6_ROUNDS:-2} --max-new 768 --heldout --hard --lora 16 --lr 2e-4 ${LOOP_EXTRA:-}" p5_loop \
+              && python3 -m rounds.analyze "$RUNS/rounds" --reference base-1.5b="$REF/base-1.5b" \
+                 --reference ref-7b="$REF/ref-7b" --phase6 --out "$RUNS/rounds/analysis.json" >>"$LOG" 2>&1 ;;
     rounds-preflight) LOOP_ARGS="--rounds 1 --tasks 200 --k 16 --max-steps 50 ${LOOP_EXTRA:-}" run_loop ;;
     rounds)   LOOP_ARGS="--rounds ${ROUNDS:-5} --heldout ${LOOP_EXTRA:-}" run_loop ;;
     corpus)   run_corpus ;;
@@ -102,7 +110,7 @@ PY
 fi
 
 # ---------------------------------------------------------------- preflight
-case "$STAGE" in trial|corpus|pretrain|teach-l1|gate|base|rounds-preflight|rounds|p5-smoke|p5) ;; *) echo "unknown stage $STAGE"; exit 2;; esac
+case "$STAGE" in trial|corpus|pretrain|teach-l1|gate|base|rounds-preflight|rounds|p5-smoke|p5|p6) ;; *) echo "unknown stage $STAGE"; exit 2;; esac
 [[ -n "${GH_TOKEN:-}" ]] || { echo "GH_TOKEN is not set"; exit 2; }
 say "stage=$STAGE run=$RUN_ID"
 command -v tmux >/dev/null || sudo apt-get install -y -q tmux >>"$LOG" 2>&1 || fail "tmux missing"
@@ -113,7 +121,7 @@ say "cpus=$NPROC free_disk=${FREE_GB}G"
 if [[ "$STAGE" != trial ]]; then
   (( NPROC >= 12 )) || fail "need >= 12 vCPU, have $NPROC"
   MIN_GB=100; [[ "$STAGE" == rounds* ]] && MIN_GB=30   # rounds need Raman-0, tokens and 20 round models
-  [[ "$STAGE" == p5* ]] && MIN_GB=80   # 1.5B and 7B models, Raman-P0, two rounds of arm models, vLLM venv
+  [[ "$STAGE" == p5* || "$STAGE" == p6 ]] && MIN_GB=40   # 1.5B and 7B models, Raman-P0, two rounds of arm models, vLLM venv
   (( FREE_GB >= MIN_GB )) || fail "need >= $MIN_GB GB free disk, have ${FREE_GB}G"
 fi
 
@@ -129,7 +137,7 @@ fi
 
 # python 3.13 in its own venv (the VM's system Python is too old for the pins)
 VENV="$HOME/raman-venv"; REQ="$HERE/requirements.txt"
-[[ "$STAGE" == p5* ]] && { VENV="$HOME/raman-venv-p5"; REQ="$HERE/requirements-p5.txt"; }  # vLLM pins its own torch
+[[ "$STAGE" == p5* || "$STAGE" == p6 ]] && { VENV="$HOME/raman-venv-p5"; REQ="$HERE/requirements-p5.txt"; }  # vLLM pins its own torch
 if [[ ! -x "$VENV/bin/python3" ]]; then
   command -v uv >/dev/null || { curl -LsSf https://astral.sh/uv/install.sh | sh >>"$LOG" 2>&1; export PATH="$HOME/.local/bin:$PATH"; }
   command -v uv >/dev/null || fail "uv install"

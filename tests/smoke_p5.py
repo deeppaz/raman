@@ -17,9 +17,9 @@ sandbox.run = local_run
 sandbox.ensure_available = lambda: None
 from rounds import loop  # noqa: E402
 
-tiny, run = sys.argv[1:3]
+tiny, run, extra = sys.argv[1], sys.argv[2], sys.argv[3:]
 sys.argv = ["loop", "--run", run, "--raman0", tiny, "--backend", "hf", "--rounds", "2", "--tasks", "8", "--k", "2",
             "--probe-tasks", "2", "--probe-k", "1", "--max-steps", "4", "--bsz", "4", "--eval-limit", "5",
-            "--max-new", "48", "--lr", "1e-3", "--heldout", "--hard", "--no-gate", "--judge-workers", "2"]
+            "--max-new", "48", "--lr", "1e-3", "--heldout", "--hard", "--no-gate", "--judge-workers", "2"] + extra
 loop.main()
 print("smoke p5 ok")

@@ -342,7 +342,7 @@ class Run:
                                            for x in rows]:
                     f.write(json.dumps(row) + "\n")
             self.hf_run("train", "--init", self.a.raman0, "--data", data, "--steps", steps, "--out", out,
-                        "--bsz", self.a.bsz, "--lr", self.a.lr, "--seed", self.a.seed * 1009 + r,
+                        "--bsz", self.a.bsz, "--lr", self.a.lr, "--seed", self.a.seed * 1009 + r, "--lora", self.a.lora,
                         "--log", self.path(f"round_{r}", arm, "train_log.jsonl"))
             os.remove(data)  # rebuilt from data.jsonl files if ever needed
             self.mark(f"round_{r}", arm, "train")
@@ -476,6 +476,7 @@ def main():
     ap.add_argument("--tokens-dir", help="Raman backend only: tokenizer and corpus")
     ap.add_argument("--backend", choices=["raman", "hf"], default="raman")
     ap.add_argument("--lr", type=float, default=1e-5, help="hf backend fine-tune learning rate")
+    ap.add_argument("--lora", type=int, default=0, help="hf backend: LoRA rank (0 = full fine-tune)")
     ap.add_argument("--hard", action="store_true", help="Exam 2 (tasks/frozen_hard) after the last round")
     ap.add_argument("--rounds", type=int, default=5)
     ap.add_argument("--tasks", type=int, default=2000)

@@ -51,8 +51,8 @@ def teach(a):
             for r in rows:
                 f.write(json.dumps(r) + "\n")
         run_hf("train", "--init", a.base, "--data", data, "--steps", steps, "--out", a.out, "--bsz", a.bsz,
-               "--lr", a.lr, "--seed", a.seed, "--log", a.out + ".train_log.jsonl")
-    json.dump({"pairs": len(rows), "steps": steps, "epochs": a.epochs, "lr": a.lr, "bsz": a.bsz,
+               "--lr", a.lr, "--seed", a.seed, "--log", a.out + ".train_log.jsonl", "--lora", a.lora)
+    json.dump({"pairs": len(rows), "steps": steps, "epochs": a.epochs, "lr": a.lr, "bsz": a.bsz, "lora": a.lora,
                "sha256": Run.ckpt_sha(a.out)}, open(a.out + ".teach.json", "w"), indent=1)
     print(f"Raman-P0: {len(rows)} L1 pairs (half T), {steps} steps -> {a.out}")
 
@@ -113,6 +113,7 @@ def main():
     t.add_argument("--bsz", type=int, default=16)
     t.add_argument("--lr", type=float, default=1e-5)
     t.add_argument("--seed", type=int, default=1)
+    t.add_argument("--lora", type=int, default=0)
     e = sub.add_parser("eval")
     e.add_argument("--model", required=True)
     e.add_argument("--name", required=True)
