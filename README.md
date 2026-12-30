@@ -1,8 +1,16 @@
 # Raman
 
-**Can a small model, trained from scratch, teach itself to fix bugs if an exact referee checks every attempt?**
+**Can a small model teach itself to fix bugs if an exact referee checks every attempt?**
 
-Raman (Kurdish: "thought") is a pre-registered experiment that answers that question for one setting. Result: **no, not at this scale.** The self-training loop works mechanically and the model gets much better at the bugs it practises on, but none of that carries over to bugs it has never seen. Even training on ground-truth fixes did not help on unseen bugs. The limit is the size of the base model, not the self-generated data.
+Raman (Kurdish: "thought") is a series of pre-registered experiments on that question.
+
+| Phase | Base | Result |
+|---|---|---|
+| 3 | 98M, trained from scratch | Learns its practice set (16% → 53%), **no gain** on unseen bugs (+0.3, CI [−2.4, +3.0]) |
+| 5 | Qwen2.5-Coder-1.5B, full fine-tune | **+11.4** on unseen bugs [6.5, 16.3]; but worse than the untaught model on real-world bugs |
+| 6 | same, LoRA | **+16.8** [12.5, 21.1], level with a 7B model on its domain; real-world loss shrinks but remains (DebugBench −9.9 vs untaught) |
+
+In short: with a pretrained base, self-training on referee-verified attempts works, and works as well as training on the correct answers. What it improves is the distribution it trains on; narrow synthetic training data costs real-world skill. Reports: [Phase 3](docs/phase3-results.md), [Phase 5](docs/phase5-results.md), [Phase 6](docs/phase6-results.md). The sections below describe Phase 3 in detail; Phases 5 and 6 reuse its referee, tasks and analysis and add a real-world exam (DebugBench, HumanEvalFix).
 
 Everything here is open: design, code, the referee, the frozen benchmark, every held-out look and the analysis.
 
